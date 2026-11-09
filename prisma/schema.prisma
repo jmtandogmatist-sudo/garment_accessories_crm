@@ -1,0 +1,570 @@
+// 原型阶段使用 SQLite；正式部署时把 provider 改为 postgresql 即可
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ========== 基础资料 ==========
+
+model User {
+  id           Int      @id @default(autoincrement())
+  name         String
+  phone        String   @unique
+  passwordHash String
+  roles        String // 逗号分隔：老板,业务,跟单,实验,财务,仓库
+  active       Boolean  @default(true)
+  mustChangePassword Boolean @default(false) // 新账号 / 重置密码后，首次登录必须改密码
+  passwordChangedAt  DateTime?
+  createdAt    DateTime @default(now())
+
+  salesOrders    Order[]       @relation("sales")
+  followerOrders Order[]       @relation("follower")
+  followUps      FollowUp[]
+  priceChanges   PriceChange[]
+  customers      Customer[]
+}
+
+model Customer {
+  id           Int      @id @default(autoincrement())
+  name         String
+  settlement   String   @default("月结") // 月结 / 按单结 / 预付
+  termDays     Int?
+  taxIncluded  Boolean  @default(true)
+  invoiceInfo  String?
+  note         String?
+  salesId      Int?
+  sales        User?    @relation(fields: [salesId], references: [id])
+  createdAt    DateTime @default(now())
+
+  contacts    CustomerContact[]
+  factories   CustomerFactory[]
+  markups     CustomerMarkup[]
+  orders      Order[]
+  experiments Experiment[]
+  schemes     Scheme[]
+}
+
+model CustomerContact {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  name       String
+  phone      String?
+  wechat     String?
+  title      String?
+}
+
+model Factory {
+  id        Int               @id @default(autoincrement())
+  name      String
+  address   String?
+  contact   String?
+  phone     String?
+  customers CustomerFactory[]
+  orders    Order[]
+}
+
+model CustomerFactory {
+  customerId Int
+  factoryId  Int
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  factory    Factory  @relation(fields: [factoryId], references: [id], onDelete: Cascade)
+
+  @@id([customerId, factoryId])
+}
+
+model Supplier {
+  id           Int     @id @default(autoincrement())
+  name         String
+  contact      String?
+  phone        String?
+  address      String?
+  settlement   String  @default("月结")
+  rebateRule   String? // 月度返点规则（文字）
+  shippingRule String? // 代发运费规则（文字）
+  note         String?
+
+  series    ProductSeries[]
+  purchases PurchaseOrder[]
+  orders    Order[]
+}
+
+// ========== 产品与价格 ==========
+
+model ProductSeries {
+  id            Int      @id @default(autoincrement())
+  supplierId    Int
+  supplier      Supplier @relation(fields: [supplierId], references: [id])
+  name          String
+  category      String? // 来源工作表 / 大类
+  modelRange    String? // 报价单上的型号写法，如 MC-301至MC-319
+  pricingUnit   String   @default("米") // 米 / 平方米
+  minWidth      Float? // 最小计价宽度 mm
+  metersPerRoll Float? // 每盘米数
+  defaultMarkup Float    @default(1.25)
+  notes         String?
+  active        Boolean  @default(true) // 停用后录单时不再出现
+
+  models     ProductModel[]
+  prices     PriceEntry[]
+  fullWidths FullWidthPrice[]
+  markups    CustomerMarkup[]
+}
+
+model ProductModel {
+  id          Int           @id @default(autoincrement())
+  seriesId    Int
+  series      ProductSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  code        String
+  fabric      String? // 适用面料
+  color       String?
+  temperature String? // 压烫温度 / 熔点
+  performance String? // 耐水洗、耐水压等
+  note        String?
+
+  @@index([code])
+}
+
+model PriceEntry {
+  id         Int           @id @default(autoincrement())
+  seriesId   Int
+  series     ProductSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  thickness  Float
+  width      Float? // mm；整幅产品为空
+  widthLabel String? // 幅宽说明，如 1000mm/1400mm
+  priceTax   Float
+  priceNoTax Float?
+  updatedAt  DateTime      @updatedAt
+  changes    PriceChange[]
+}
+
+model FullWidthPrice {
+  id          Int           @id @default(autoincrement())
+  seriesId    Int
+  series      ProductSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  thickness   Float
+  pricePerSqm Float
+}
+
+model PriceChange {
+  id            Int        @id @default(autoincrement())
+  priceEntryId  Int
+  priceEntry    PriceEntry @relation(fields: [priceEntryId], references: [id], onDelete: Cascade)
+  oldPriceTax   Float
+  newPriceTax   Float
+  oldPriceNoTax Float?
+  newPriceNoTax Float?
+  userId        Int
+  user          User       @relation(fields: [userId], references: [id])
+  createdAt     DateTime   @default(now())
+}
+
+model CustomerMarkup {
+  customerId Int
+  seriesId   Int
+  markup     Float
+  customer   Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  series     ProductSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+
+  @@id([customerId, seriesId])
+}
+
+// ========== 实验与方案 ==========
+
+model TestItem {
+  id       Int     @id @default(autoincrement())
+  category String
+  name     String
+  standard String?
+  unit     String?
+  active   Boolean @default(true)
+  sort     Int     @default(0)
+  tests    ExperimentTest[]
+}
+
+model Experiment {
+  id          Int       @id @default(autoincrement())
+  no          String    @unique
+  customerId  Int
+  customer    Customer  @relation(fields: [customerId], references: [id])
+  styleNo     String?
+  fabric      String
+  requirement String?
+  modelCode   String
+  thickness   Float?
+  width       Float?
+  color       String?
+  temperature String? // 压烫温度
+  pressTime   String?
+  pressure    String?
+  equipment   String?
+  executor    String    @default("我们") // 我们 / 供应商
+  tester      String?
+  testDate    DateTime  @default(now())
+  conclusion  String    @default("进行中") // 进行中 / 通过 / 不通过
+  // 工厂实际条件（出问题时填写）
+  factoryTemperature String?
+  factoryPressTime   String?
+  factoryPressure    String?
+  factoryFabricNote  String?
+  note        String?
+  createdAt   DateTime  @default(now())
+
+  tests   ExperimentTest[]
+  schemes Scheme[]
+}
+
+model ExperimentTest {
+  id           Int        @id @default(autoincrement())
+  experimentId Int
+  experiment   Experiment @relation(fields: [experimentId], references: [id], onDelete: Cascade)
+  testItemId   Int
+  testItem     TestItem   @relation(fields: [testItemId], references: [id])
+  requirement  String?
+  result       String?
+  verdict      String     @default("未测") // 未测 / 通过 / 不通过 / 待客户判断
+}
+
+model Scheme {
+  id           Int         @id @default(autoincrement())
+  code         String      @unique
+  customerId   Int
+  customer     Customer    @relation(fields: [customerId], references: [id])
+  experimentId Int?
+  experiment   Experiment? @relation(fields: [experimentId], references: [id])
+  fabric       String
+  modelCode    String
+  thickness    Float?
+  width        Float?
+  color        String?
+  params       String?
+  active       Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+  orderItems   OrderItem[]
+}
+
+// ========== 订单跟单 ==========
+
+model Order {
+  id          Int       @id @default(autoincrement())
+  no          String    @unique
+  kind        String    @default("普通") // 普通 / 补货 / 退换货
+  parentId    Int?
+  parent      Order?    @relation("children", fields: [parentId], references: [id])
+  children    Order[]   @relation("children")
+  customerId  Int
+  customer    Customer  @relation(fields: [customerId], references: [id])
+  factoryId   Int?
+  factory     Factory?  @relation(fields: [factoryId], references: [id])
+  supplierId  Int? // 指定供应商（选填）；不填则按产品所属供应商自动拆采购单
+  supplier    Supplier? @relation(fields: [supplierId], references: [id])
+  styleNo     String?
+  poNo        String?
+  salesId     Int?
+  sales       User?     @relation("sales", fields: [salesId], references: [id])
+  followerId  Int?
+  follower    User?     @relation("follower", fields: [followerId], references: [id])
+  receivedAt  DateTime  @default(now()) // 接单时间
+  madeAt      DateTime? // 制单时间
+  dueDate     DateTime
+  shipMode    String    @default("供应商直发") // 供应商直发 / 经我方仓库
+  settlement  String    @default("月结")
+  taxIncluded Boolean   @default(true)
+  status      String    @default("已接单")
+  // 已接单 / 已制单 / 待客户确认 / 已确认 / 已下采购 / 部分发货 / 全部发货 / 已完成 / 已取消
+  note        String?
+  // 客户确认
+  confirmSentAt DateTime?
+  confirmedAt   DateTime?
+  confirmedBy   String?
+  confirmNote   String?
+  // 退换货
+  returnReason      String?
+  returnHandling    String?
+  returnResponsible String?
+  returnReceivedAt  DateTime? // 收到退货时间
+  returnDisposition String? // 退回货物处理：入我方仓库 / 退回供应商 / 报废
+  refundAmount      Float? // 退款 / 冲账 / 补差金额
+  refundNote        String?
+  createdAt   DateTime  @default(now())
+
+  items     OrderItem[]
+  purchases PurchaseOrder[]
+  shipments Shipment[]
+  followUps FollowUp[]
+}
+
+model OrderItem {
+  id             Int       @id @default(autoincrement())
+  orderId        Int
+  order          Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  seriesId       Int?
+  modelCode      String
+  productName    String?
+  thickness      Float?
+  width          Float?
+  color          String?
+  qty            Float
+  unit           String    @default("米") // 米 / 盘 / 平方米
+  meters         Float?
+  listPrice      Float? // 下单时的价格表价（快照）
+  markup         Float?
+  suggestedPrice Float?
+  price          Float // 成交价
+  amount         Float
+  schemeId       Int?
+  scheme         Scheme?   @relation(fields: [schemeId], references: [id])
+  mismatchReason String?
+  receivedQty    Float     @default(0) // 退换货单：已收到的退货数量
+  sort           Int       @default(0)
+
+  shipmentItems ShipmentItem[]
+  purchaseItems PurchaseItem[]
+}
+
+model PurchaseOrder {
+  id         Int       @id @default(autoincrement())
+  no         String    @unique
+  orderId    Int
+  order      Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  supplierId Int
+  supplier   Supplier  @relation(fields: [supplierId], references: [id])
+  status     String    @default("已下单") // 已下单 / 部分到货 / 已到货 / 已作废
+  arrivedAt  DateTime?
+  note       String?
+  createdAt  DateTime  @default(now())
+  items      PurchaseItem[]
+}
+
+model PurchaseItem {
+  id          Int           @id @default(autoincrement())
+  purchaseId  Int
+  purchase    PurchaseOrder @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  orderItemId Int?
+  orderItem   OrderItem?    @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
+  modelCode   String
+  spec        String?
+  qty         Float
+  unit        String
+  unitCost    Float?
+  arrivedQty  Float         @default(0)
+}
+
+model Shipment {
+  id         Int       @id @default(autoincrement())
+  orderId    Int
+  order      Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  batchNo    Int
+  shipDate   DateTime
+  carrier    String?
+  trackingNo String?
+  signed     Boolean   @default(false)
+  note       String?
+  createdAt  DateTime  @default(now())
+  items      ShipmentItem[]
+}
+
+model ShipmentItem {
+  id          Int       @id @default(autoincrement())
+  shipmentId  Int
+  shipment    Shipment  @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  orderItemId Int
+  orderItem   OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  qty         Float
+}
+
+model FollowUp {
+  id        Int      @id @default(autoincrement())
+  orderId   Int
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  userId    Int?
+  user      User?    @relation(fields: [userId], references: [id])
+  content   String
+  isSystem  Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+// 报价单导入：先解析、预览，确认后再写入
+model ImportJob {
+  id         Int      @id @default(autoincrement())
+  supplierId Int
+  fileName   String
+  payload    String // 解析结果 JSON
+  appliedAt  DateTime?
+  userId     Int
+  createdAt  DateTime @default(now())
+}
+
+// ========== 附件 ==========
+// 照片、测试报告、客户确认截图、签收单等。文件存在服务器 uploads 目录（以后可换成 OSS）
+model Attachment {
+  id        Int      @id @default(autoincrement())
+  ownerType String // experiment / order / issue
+  ownerId   Int
+  kind      String   @default("其他") // 照片 / 测试报告 / 确认截图 / 签收单 / 其他
+  fileName  String
+  mime      String
+  size      Int
+  storeKey  String   @unique
+  note      String?
+  userId    Int?
+  createdAt DateTime @default(now())
+
+  @@index([ownerType, ownerId])
+}
+
+// ========== 生产问题 ==========
+model Issue {
+  id            Int       @id @default(autoincrement())
+  no            String    @unique
+  title         String
+  status        String    @default("待处理") // 待处理 / 处理中 / 待验证 / 已解决 / 已关闭
+  severity      String    @default("一般") // 一般 / 严重 / 紧急
+  problemType   String // 开胶 / 起泡 / 渗胶透胶 / 皱缩 / 水洗后脱落 / 压烫不牢 / 色差 / 其他
+  description   String
+  customerId    Int
+  factoryId     Int?
+  orderId       Int?
+  shipmentId    Int?
+  experimentId  Int?
+  schemeId      Int?
+  modelCode     String?
+  fabric        String?
+  qtyAffected   String? // 影响数量，如 "约 300 件"
+  reportedBy    String? // 谁反馈的，如 "工厂张师傅"
+  reportedAt    DateTime  @default(now())
+  ownerId       Int? // 负责处理的人
+  dueDate       DateTime? // 要求答复时间
+  // 工厂实际条件
+  factoryTemperature String?
+  factoryPressTime   String?
+  factoryPressure    String?
+  factoryEquipment   String?
+  factoryFabricNote  String?
+  // 分析与处理
+  causeCategory String? // 工艺参数 / 面料批次 / 胶条质量 / 操作 / 选型 / 其他
+  cause         String?
+  solution      String?
+  responsible   String? // 我方 / 客户 / 工厂 / 供应商
+  verifyResult  String?
+  costNote      String? // 损失 / 费用说明
+  solvedAt      DateTime?
+  inLibrary     Boolean   @default(true) // 解决后是否收入问题库
+  createdAt     DateTime  @default(now())
+  logs          IssueLog[]
+
+  @@index([customerId])
+  @@index([orderId])
+}
+
+model IssueLog {
+  id        Int      @id @default(autoincrement())
+  issueId   Int
+  issue     Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  userId    Int?
+  content   String
+  createdAt DateTime @default(now())
+}
+
+// ========== 系统设置与提醒 ==========
+model Setting {
+  key   String @id
+  value String
+}
+
+model ReminderLog {
+  id        Int      @id @default(autoincrement())
+  kind      String // 每日汇总 / 紧急提醒 / 测试
+  dedupeKey String? // 同一件事只推一次
+  content   String
+  ok        Boolean
+  error     String?
+  createdAt DateTime @default(now())
+
+  @@index([dedupeKey])
+}
+
+// ========== 对账结算 ==========
+// 对账单：客户（应收）或供应商（应付），按期间或按单汇总
+model Statement {
+  id          Int       @id @default(autoincrement())
+  no          String    @unique
+  partyType   String // customer / supplier
+  customerId  Int?
+  supplierId  Int?
+  periodStart DateTime
+  periodEnd   DateTime
+  status      String    @default("草稿") // 草稿 / 已发送 / 已确认 / 已作废
+  amount      Float     @default(0) // 合计（含调整）
+  dueDate     DateTime? // 应收 / 应付日期
+  sentAt      DateTime?
+  confirmedAt DateTime?
+  confirmedBy String?
+  note        String?
+  userId      Int?
+  createdAt   DateTime  @default(now())
+  lines       StatementLine[]
+  invoices    Invoice[]
+  payments    Payment[]
+
+  @@index([customerId])
+  @@index([supplierId])
+}
+
+model StatementLine {
+  id             Int       @id @default(autoincrement())
+  statementId    Int
+  statement      Statement @relation(fields: [statementId], references: [id], onDelete: Cascade)
+  type           String // 发货 / 退货退款 / 到货 / 返点 / 运费 / 调整
+  date           DateTime
+  orderId        Int?
+  orderNo        String?
+  shipmentItemId Int? // 客户对账：哪一批发货的哪一行（每行只能对账一次）
+  purchaseItemId Int? // 供应商对账：哪张采购单的哪一行
+  description    String
+  qty            Float?
+  unit           String?
+  unitPrice      Float?
+  amount         Float
+  sort           Int       @default(0)
+
+  @@index([shipmentItemId])
+  @@index([purchaseItemId])
+}
+
+model Invoice {
+  id          Int        @id @default(autoincrement())
+  direction   String // 开出（给客户） / 收到（供应商开来）
+  partyType   String
+  customerId  Int?
+  supplierId  Int?
+  statementId Int?
+  statement   Statement? @relation(fields: [statementId], references: [id], onDelete: SetNull)
+  invoiceNo   String
+  kind        String     @default("增值税专用发票")
+  date        DateTime
+  amount      Float
+  note        String?
+  userId      Int?
+  createdAt   DateTime   @default(now())
+}
+
+model Payment {
+  id          Int        @id @default(autoincrement())
+  direction   String // 收款 / 付款
+  partyType   String
+  customerId  Int?
+  supplierId  Int?
+  statementId Int? // 为空 = 预收 / 预付，还没对应到对账单
+  statement   Statement? @relation(fields: [statementId], references: [id], onDelete: SetNull)
+  date        DateTime
+  amount      Float
+  method      String     @default("银行转账")
+  note        String?
+  userId      Int?
+  createdAt   DateTime   @default(now())
+}

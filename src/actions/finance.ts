@@ -1,0 +1,243 @@
+"use server";
+import { redirect, unstable_rethrow } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { db } from "@/lib/db";
+import { requireCost } from "@/lib/auth";
+import { addDays, dayKey, parseDay } from "@/lib/dates";
+import { pad } from "@/lib/codes";
+import { customerCandidates, supplierCandidates, suggestRebate, r2, type Party } from "@/lib/finance";
+
+const s = (f: FormData, k: string) => {
+  const v = String(f.get(k) ?? "").trim();
+  return v || null;
+};
+const num = (f: FormData, k: string) => {
+  const v = s(f, k);
+  if (v == null) return null;
+  const x = Number(v);
+  return Number.isFinite(x) ? x : null;
+};
+
+async function guard(path: string, fn: () => Promise<void>) {
+  try {
+    await fn();
+  } catch (e) {
+    unstable_rethrow(e);
+    redirect(`${path}${path.includes("?") ? "&" : "?"}err=${encodeURIComponent(e instanceof Error ? e.message : "操作失败")}`);
+  }
+  revalidatePath(path.split("?")[0]);
+  revalidatePath("/finance");
+}
+
+async function recalc(statementId: number) {
+  const lines = await db.statementLine.findMany({ where: { statementId } });
+  await db.statement.update({ where: { id: statementId }, data: { amount: r2(lines.reduce((a, l) => a + l.amount, 0)) } });
+}
+
+async function draft(id: number) {
+  const st = await db.statement.findUniqueOrThrow({ where: { id } });
+  if (st.status !== "草稿") throw new Error(`对账单是"${st.status}"状态，要先"撤回修改"才能改明细`);
+  return st;
+}
+
+/** 生成对账单：把期间内还没对账的发货（或到货）全部拉进来，草稿状态下可以再删改 */
+export async function createStatement(f: FormData) {
+  let id = 0;
+  const party = (s(f, "party") === "supplier" ? "supplier" : "customer") as Party;
+  const partyId = num(f, "partyId");
+  const back = `/finance/statements/new?party=${party}${partyId ? `&id=${partyId}` : ""}`;
+  await guard(back, async () => {
+    const u = await requireCost();
+    const start = s(f, "start");
+    const end = s(f, "end");
+    if (!partyId || !start || !end) throw new Error(`请选择${party === "customer" ? "客户" : "供应商"}和对账期间`);
+    const from = parseDay(start);
+    const to = new Date(parseDay(end).getTime() + 86400000 - 1);
+    if (from > to) throw new Error("开始日期不能晚于结束日期");
+    const orderNos = (s(f, "orderNos") ?? "").split(/[\s,，、]+/).filter(Boolean);
+    const lines = party === "customer" ? await customerCandidates(partyId, from, to, orderNos) : await supplierCandidates(partyId, from, to);
+    if (!lines.length) throw new Error("这段时间没有还没对账的" + (party === "customer" ? "发货" : "到货") + "记录");
+    let due: Date;
+    if (party === "customer") {
+      const c = await db.customer.findUniqueOrThrow({ where: { id: partyId } });
+      due = addDays(parseDay(end), c.termDays ?? (c.settlement === "月结" ? 30 : 0));
+    } else due = addDays(parseDay(end), 30);
+    const ym = dayKey(parseDay(end)).slice(2, 7).replace("-", "");
+    const prefix = `ST-${party === "customer" ? "C" : "S"}${ym}-`;
+    const count = await db.statement.count({ where: { no: { startsWith: prefix } } });
+    const st = await db.statement.create({
+      data: {
+        no: `${prefix}${pad(count + 1)}`, partyType: party, customerId: party === "customer" ? partyId : null, supplierId: party === "supplier" ? partyId : null,
+        periodStart: from, periodEnd: to, dueDate: due, userId: u.id, note: orderNos.length ? `按单对账：${orderNos.join("、")}` : null,
+        amount: r2(lines.reduce((a, l) => a + l.amount, 0)),
+        lines: { create: lines.map((l, i) => ({ type: l.type, date: l.date, orderId: l.orderId, orderNo: l.orderNo, shipmentItemId: l.shipmentItemId, purchaseItemId: l.purchaseItemId, description: l.description, qty: l.qty, unit: l.unit, unitPrice: l.unitPrice, amount: l.amount, sort: i })) },
+      },
+    });
+    id = st.id;
+  });
+  redirect(`/finance/statements/${id}`);
+}
+
+export async function removeLine(lineId: number) {
+  const l = await db.statementLine.findUniqueOrThrow({ where: { id: lineId } });
+  await guard(`/finance/statements/${l.statementId}`, async () => {
+    await requireCost();
+    await draft(l.statementId);
+    await db.statementLine.delete({ where: { id: lineId } });
+    await recalc(l.statementId);
+  });
+}
+
+/** 加一行调整：运费、返点、其他（金额可正可负） */
+export async function addAdjustment(statementId: number, f: FormData) {
+  await guard(`/finance/statements/${statementId}`, async () => {
+    await requireCost();
+    await draft(statementId);
+    const amount = num(f, "amount");
+    const description = s(f, "description");
+    if (amount == null || amount === 0 || !description) throw new Error("请填写说明和金额（扣减填负数）");
+    const count = await db.statementLine.count({ where: { statementId } });
+    await db.statementLine.create({ data: { statementId, type: s(f, "type") ?? "调整", date: new Date(), description, amount: r2(amount), sort: count } });
+    await recalc(statementId);
+  });
+}
+
+/** 按供应商的返点规则，自动算出返点并加一行 */
+export async function addRebate(statementId: number) {
+  await guard(`/finance/statements/${statementId}`, async () => {
+    await requireCost();
+    const st = await draft(statementId);
+    if (st.partyType !== "supplier" || !st.supplierId) throw new Error("只有供应商对账单有返点");
+    const sup = await db.supplier.findUniqueOrThrow({ where: { id: st.supplierId } });
+    const lines = await db.statementLine.findMany({ where: { statementId } });
+    if (lines.some((l) => l.type === "返点")) throw new Error("已经有返点行了，要重算请先删掉");
+    const total = lines.filter((l) => l.type === "到货").reduce((a, l) => a + l.amount, 0);
+    const sug = suggestRebate(sup.rebateRule, total);
+    if (!sug) throw new Error("这个供应商没有设置返点规则，或规则格式识别不了，请手工加一行");
+    if (!sug.rebate) throw new Error(sug.text);
+    await db.statementLine.create({ data: { statementId, type: "返点", date: new Date(), description: `月度返点：${sug.text}`, amount: -sug.rebate, sort: lines.length } });
+    await recalc(statementId);
+  });
+}
+
+export async function updateStatementMeta(id: number, f: FormData) {
+  await guard(`/finance/statements/${id}`, async () => {
+    await requireCost();
+    await db.statement.update({ where: { id }, data: { dueDate: s(f, "dueDate") ? parseDay(s(f, "dueDate")!) : null, note: s(f, "note") } });
+  });
+}
+
+/**
+ * 状态：草稿 → 已发送（发给客户 / 供应商核对）→ 已确认
+ *       已发送 / 已确认 → 草稿（撤回修改，没有收付款时）；没有收付款和发票时可以作废（明细释放，可重新对账）
+ */
+export async function setStatementStatus(id: number, to: string, f: FormData) {
+  await guard(`/finance/statements/${id}`, async () => {
+    await requireCost();
+    const st = await db.statement.findUniqueOrThrow({ where: { id }, include: { lines: true, payments: true, invoices: true } });
+    const ok: Record<string, string[]> = { 草稿: ["已发送", "已作废"], 已发送: ["已确认", "草稿", "已作废"], 已确认: ["草稿", "已作废"], 已作废: [] };
+    if (!ok[st.status]?.includes(to)) throw new Error(`"${st.status}"不能变成"${to}"`);
+    if (to === "已发送" && !st.lines.length) throw new Error("对账单没有明细");
+    if ((to === "草稿" || to === "已作废") && st.payments.length) throw new Error(`已经登记了${st.partyType === "customer" ? "收款" : "付款"}，不能${to === "草稿" ? "撤回修改" : "作废"}。请先删除收付款记录`);
+    if (to === "已作废" && st.invoices.length) throw new Error("已经登记了发票，不能作废。请先删除发票记录");
+    await db.statement.update({
+      where: { id },
+      data: {
+        status: to,
+        ...(to === "已发送" ? { sentAt: new Date() } : {}),
+        ...(to === "已确认" ? { confirmedAt: new Date(), confirmedBy: s(f, "confirmedBy") ?? "对方" } : {}),
+        ...(to === "草稿" ? { confirmedAt: null, confirmedBy: null } : {}),
+      },
+    });
+  });
+}
+
+// ---------- 发票 ----------
+export async function addInvoice(statementId: number, f: FormData) {
+  await guard(`/finance/statements/${statementId}`, async () => {
+    const u = await requireCost();
+    const st = await db.statement.findUniqueOrThrow({ where: { id: statementId } });
+    if (st.status === "已作废") throw new Error("对账单已作废");
+    const amount = num(f, "amount");
+    const invoiceNo = s(f, "invoiceNo");
+    if (!invoiceNo || !amount) throw new Error("请填写发票号和金额");
+    await db.invoice.create({
+      data: {
+        direction: st.partyType === "customer" ? "开出" : "收到", partyType: st.partyType, customerId: st.customerId, supplierId: st.supplierId, statementId,
+        invoiceNo, kind: s(f, "kind") ?? "增值税专用发票", date: parseDay(s(f, "date") ?? dayKey(new Date())), amount: r2(amount), note: s(f, "note"), userId: u.id,
+      },
+    });
+  });
+}
+
+export async function deleteInvoice(id: number) {
+  const inv = await db.invoice.findUniqueOrThrow({ where: { id } });
+  await guard(inv.statementId ? `/finance/statements/${inv.statementId}` : "/finance", async () => {
+    await requireCost();
+    await db.invoice.delete({ where: { id } });
+  });
+}
+
+// ---------- 收付款 ----------
+/** 登记收款 / 付款。可以对应到某张对账单，也可以先作为预收 / 预付 */
+export async function addPayment(f: FormData) {
+  const statementId = num(f, "statementId");
+  const back = s(f, "back") ?? (statementId ? `/finance/statements/${statementId}` : "/finance/payments");
+  await guard(back, async () => {
+    const u = await requireCost();
+    const amount = num(f, "amount");
+    if (!amount || amount <= 0) throw new Error("请填写金额");
+    let party = (s(f, "party") === "supplier" ? "supplier" : "customer") as Party;
+    let customerId = party === "customer" ? num(f, "partyId") : null;
+    let supplierId = party === "supplier" ? num(f, "partyId") : null;
+    if (statementId) {
+      const st = await db.statement.findUniqueOrThrow({ where: { id: statementId } });
+      if (st.status === "已作废") throw new Error("对账单已作废");
+      if (st.status === "草稿") throw new Error("对账单还是草稿，请先发给对方核对");
+      party = st.partyType as Party;
+      customerId = st.customerId;
+      supplierId = st.supplierId;
+      const paid = (await db.payment.findMany({ where: { statementId } })).reduce((a, x) => a + x.amount, 0);
+      const left = r2(st.amount - paid);
+      if (amount > left + 0.005) throw new Error(`金额超过未${party === "customer" ? "收" : "付"}的 ${left} 元。多出的部分请到"收付款记录"登记为预${party === "customer" ? "收" : "付"}款`);
+    }
+    if (!customerId && !supplierId) throw new Error(`请选择${party === "customer" ? "客户" : "供应商"}`);
+    await db.payment.create({
+      data: {
+        direction: party === "customer" ? "收款" : "付款", partyType: party, customerId, supplierId, statementId,
+        date: parseDay(s(f, "date") ?? dayKey(new Date())), amount: r2(amount), method: s(f, "method") ?? "银行转账", note: s(f, "note"), userId: u.id,
+      },
+    });
+  });
+}
+
+export async function deletePayment(id: number, back: string) {
+  await guard(back, async () => {
+    await requireCost();
+    await db.payment.delete({ where: { id } });
+  });
+}
+
+/** 把预收 / 预付款对应到对账单 */
+export async function allocatePayment(paymentId: number, f: FormData) {
+  const back = s(f, "back") ?? "/finance/payments";
+  await guard(back, async () => {
+    await requireCost();
+    const p = await db.payment.findUniqueOrThrow({ where: { id: paymentId } });
+    const statementId = num(f, "statementId");
+    if (!statementId) throw new Error("请选择对账单");
+    const st = await db.statement.findUniqueOrThrow({ where: { id: statementId } });
+    if (st.partyType !== p.partyType || st.customerId !== p.customerId || st.supplierId !== p.supplierId) throw new Error("对账单和这笔款不是同一个客户 / 供应商");
+    if (!["已发送", "已确认"].includes(st.status)) throw new Error("只能对应到已发送或已确认的对账单");
+    const paid = (await db.payment.findMany({ where: { statementId } })).reduce((a, x) => a + x.amount, 0);
+    const left = r2(st.amount - paid);
+    if (left <= 0.005) throw new Error("这张对账单已经结清了");
+    if (p.amount > left + 0.005) {
+      // 预收款比未收金额多：拆成两笔，多出的继续留作预收
+      await db.payment.update({ where: { id: paymentId }, data: { statementId, amount: left, note: [p.note, `（从 ${p.amount} 元预收款中抵扣）`].filter(Boolean).join("") } });
+      await db.payment.create({ data: { direction: p.direction, partyType: p.partyType, customerId: p.customerId, supplierId: p.supplierId, date: p.date, method: p.method, amount: r2(p.amount - left), note: `${p.note ?? "预收款"}（抵扣 ${st.no} 后剩余）`, userId: p.userId } });
+    } else {
+      await db.payment.update({ where: { id: paymentId }, data: { statementId } });
+    }
+  });
+}

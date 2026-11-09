@@ -1,36 +1,73 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 胶条辅料管理系统（原型 v0.1）
 
-## Getting Started
+用于验证可行性的原型。数据库目前用 SQLite（单文件），正式部署时换成 PostgreSQL。
 
-First, run the development server:
+## 启动
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cd system
+npm install
+npm run db:reset   # 建表 + 导入两份报价单 + 生成示例数据（会清空现有数据）
+npm run dev        # 打开 http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## 试用账号（仅本地试用，密码都是 123456）
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| 姓名 | 手机号（登录账号） | 角色 | 能看到采购价 / 系数 |
+|---|---|---|---|
+| 老板 | 13800000001 | 老板、业务、财务 | ✅ |
+| 小李 | 13800000002 | 业务、跟单 | ❌ |
+| 阿芳 | 13800000003 | 跟单、仓库 | ❌ |
+| 小陈 | 13800000004 | 实验、业务 | ❌ |
+| 王姐 | 13800000005 | 财务 | ✅ |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## 数据来源
 
-## Learn More
+- `prisma/seed-data/mc.xlsx`、`prisma/seed-data/yayin.xls`：两份报价单原件，由 `prisma/import-quotes.ts` 解析导入
+- 客户、工厂、订单、实验都是示例数据，日期按"今天"生成
 
-To learn more about Next.js, take a look at the following resources:
+## 已实现
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- 交期风险看板（逾期 / 3 天内 / 待确认 / 超 4 小时未制单）+ 未来 14 天发货排期
+- 订单：登记接单 → 制单（快速添加方案和历史型号、自动算价、型号不一致必须填原因）→ 确认单 → 客户确认 → 按供应商自动拆采购单 → 分批发货 → 完成；补货单、退换货单
+- 确认单、采购单、送货单（可打印）
+- 产品价格：系列 / 型号 / 价格表，随时改价并保留调价记录，按比例整体调价；非标宽度按整幅价推算
+- 客户（专属系数、收货工厂、联系人、确认方案）、供应商（返点、代发运费）
+- 实验记录、测试项目库、工厂条件对比、形成确认方案
+- 权限：采购价、价格表价、系数、毛利只有老板 / 财务可见
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## 产品与价格录入
 
-## Deploy on Vercel
+- 新增系列、逐条增删价格、按整幅价批量生成、型号批量添加和属性批量填写：产品价格 → 进入系列
+- 导入报价单：产品价格 → 导入报价单（先预览再确认），支持系统模板和现有两种报价单格式；解析代码在 `src/lib/quoteParser.ts`
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## 附件与生产问题
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- 附件：实验（照片 / 测试报告）、订单（确认截图 / 签收单）、生产问题（现场照片 / 视频）都能上传，单个不超过 20MB
+- 文件存在 `system/uploads/`（可用 `UPLOAD_DIR` 改位置），只有登录后才能查看；部署时这个目录要做备份，或换成 OSS
+- 生产问题：订单页或"生产问题"菜单登记 → 自动追溯客户 / 工厂 / 批次 / 方案 / 实验 → 对比实验条件和工厂条件 → 填原因和方案 → 工厂验证 → 解决后收入问题库
+
+## 密码与提醒
+
+- 改密码：左下角"修改密码"；老板在"账号管理"重置别人的密码，对方首次登录必须改
+- 提醒中心：左侧"🔔 我的提醒"；规则在 `src/lib/reminders.ts`
+- 企业微信推送：老板在"提醒设置"填群机器人 Webhook；服务器每分钟检查一次（`src/instrumentation.ts`），每日汇总 + 紧急即时推送。设置环境变量 `DISABLE_REMINDERS=1` 可关闭
+- 本地测试可把 Webhook 填成 `http://localhost:3000/api/dev/wecom-sink`（仅开发环境可用），用 GET 同一地址查看收到的消息
+
+## 对账结算
+
+- 左侧"对账结算"（老板 / 财务）：应收、应付总览 → 生成对账单（先预览）→ 发给对方确认 → 开票 → 收付款；预收 / 预付款可抵扣对账单
+- 客户按实际发货对账，供应商按到货 × 进价对账；供应商返点按"供应商 → 月度返点规则"自动计算
+- 逻辑在 `src/lib/finance.ts`、`src/actions/finance.ts`
+
+## 导出（PDF / Word）
+
+- 订单详情、实验详情：右上角"导出 PDF / 导出 Word"
+- 订单列表、实验列表：按当前筛选导出
+- 接口：`/api/export/order/{id}`、`/api/export/experiment/{id}`、`/api/export/orders`、`/api/export/experiments`，参数 `format=pdf|docx`
+- 样式在 `src/lib/export/`，以后换成你们的模板只需改这里
+- PDF 需要中文字体：本机用 macOS 自带字体；部署到 Linux 服务器时安装 `fonts-noto-cjk`，或设置环境变量 `PDF_FONT_PATH`
+
+## 还没做
+
+- 确认单一键生成图片

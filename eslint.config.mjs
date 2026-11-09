@@ -11,6 +11,8 @@ const compat = new FlatCompat({
 
 const eslintConfig = [
   ...compat.extends("next/core-web-vitals", "next/typescript"),
+  // 中文文案里常用直引号，关闭这条规则
+  { rules: { "react/no-unescaped-entities": "off" } },
   {
     ignores: [
       "node_modules/**",

@@ -39,3 +39,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# 上传的附件
+/uploads
+
+# 本地数据库（含测试数据和账号密码哈希，不提交）
+/prisma/*.db
+/prisma/*.db-journal
