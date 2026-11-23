@@ -7,10 +7,13 @@ import { fmtDateFull } from "@/lib/dates";
 import { fmtNum } from "@/lib/orders";
 import PrintButton from "@/components/PrintButton";
 import { updatePurchase } from "@/actions/orders";
+import { parseId } from "@/lib/params";
 
 export default async function PurchaseSheet({ params }: { params: Promise<{ id: string }> }) {
   const u = await requireUser();
-  const p = await db.purchaseOrder.findUnique({ where: { id: Number((await params).id) }, include: { supplier: true, items: { include: { orderItem: true } }, order: { include: { factory: true } } } });
+  const id = parseId((await params).id);
+  if (!id) notFound();
+  const p = await db.purchaseOrder.findUnique({ where: { id }, include: { supplier: true, items: { include: { orderItem: true } }, order: { include: { factory: true } } } });
   if (!p) notFound();
   const showCost = u.canSeeCost;
   const direct = p.order.shipMode === "供应商直发";

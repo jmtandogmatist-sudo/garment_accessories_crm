@@ -4,21 +4,22 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { fmtDateTime } from "@/lib/dates";
 import { round } from "@/lib/pricing";
-import { updateModel, updatePrice, adjustSeriesPrices } from "@/actions/master";
+import { updatePrice, adjustSeriesPrices } from "@/actions/master";
 import {
   updateSeriesInfo, toggleSeries, deleteSeries, addPrice, deletePrice, generatePrices, saveFullWidth, deleteFullWidth,
-  addModels, deleteModel, bulkModelAttrs,
 } from "@/actions/products";
 import ConfirmButton from "@/components/ConfirmButton";
+import { parseId } from "@/lib/params";
 
 export default async function SeriesPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ err?: string; msg?: string }> }) {
   const u = await requireUser();
-  const id = Number((await params).id);
+  const id = parseId((await params).id);
+  if (!id) notFound();
   const { err, msg } = await searchParams;
   const s = await db.productSeries.findUnique({
     where: { id },
     include: {
-      supplier: true, models: { orderBy: { code: "asc" } }, fullWidths: { orderBy: { thickness: "asc" } },
+      supplier: true, fullWidths: { orderBy: { thickness: "asc" } },
       prices: { orderBy: [{ thickness: "asc" }, { width: "asc" }] },
     },
   });
@@ -59,7 +60,7 @@ export default async function SeriesPage({ params, searchParams }: { params: Pro
           <div className="md:col-span-2"><label className="label">系列名称</label><input name="name" className="input" defaultValue={s.name} /></div>
           <div><label className="label">供应商</label><select name="supplierId" className="input" defaultValue={s.supplierId}>{suppliers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
           <div><label className="label">分类</label><input name="category" className="input" defaultValue={s.category ?? ""} /></div>
-          <div className="md:col-span-2"><label className="label">型号写法（报价单上的，如 MC-301至MC-319）</label><input name="modelRange" className="input" defaultValue={s.modelRange ?? ""} /></div>
+          <div className="md:col-span-2"><label className="label">报价单上的型号写法（仅作说明；型号录单时自填）</label><input name="modelRange" className="input" defaultValue={s.modelRange ?? ""} /></div>
           <div><label className="label">计价单位</label><select name="pricingUnit" className="input" defaultValue={s.pricingUnit}><option value="米">元/米</option><option value="平方米">元/平方米</option></select></div>
           <div><label className="label">默认加价系数</label><input name="defaultMarkup" type="number" step="0.01" className="input" defaultValue={s.defaultMarkup} /></div>
           <div><label className="label">最小计价宽度 mm</label><input name="minWidth" type="number" step="0.5" className="input" defaultValue={s.minWidth ?? ""} /></div>
@@ -177,49 +178,6 @@ export default async function SeriesPage({ params, searchParams }: { params: Pro
         </div>
       )}
 
-      <div className="card overflow-x-auto">
-        <h3 className="card-title">型号属性（录单和实验时用来筛选合适型号） · {s.models.length} 个型号</h3>
-        <form action={bulkModelAttrs.bind(null, s.id)} className="mb-4 space-y-2 rounded-lg bg-gray-50 p-3">
-          <div className="text-[13px] font-medium">批量填写：同系列型号属性相同时，一次填到所有型号</div>
-          <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-            <input name="fabric" className="input" placeholder="适用面料" />
-            <input name="color" className="input" placeholder="颜色" />
-            <input name="temperature" className="input" placeholder="压烫温度 / 熔点" />
-            <input name="performance" className="input" placeholder="性能（耐水洗 / 水压…）" />
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-1.5 text-[13px]"><input type="checkbox" name="overwrite" value="1" />覆盖已填的内容（不勾只填空白）</label>
-            <button className="btn btn-sm">填到全部型号</button>
-          </div>
-        </form>
-        <table className="tbl">
-          <thead><tr><th>型号</th><th>适用面料</th><th>颜色</th><th>压烫温度 / 熔点</th><th>性能（耐水洗 / 水压…）</th><th>备注</th><th></th></tr></thead>
-          <tbody>
-            {s.models.map((m) => (
-              <tr key={m.id}>
-                <td colSpan={7}>
-                  <div className="flex items-center gap-2">
-                    <form action={updateModel.bind(null, m.id)} className="grid flex-1 grid-cols-[90px_1fr_80px_1fr_1.4fr_1fr_60px] items-center gap-2">
-                      <b>{m.code}</b>
-                      <input name="fabric" className="input" defaultValue={m.fabric ?? ""} placeholder="如 尼龙、涤纶" />
-                      <input name="color" className="input" defaultValue={m.color ?? ""} />
-                      <input name="temperature" className="input" defaultValue={m.temperature ?? ""} placeholder="如 150–160℃" />
-                      <input name="performance" className="input" defaultValue={m.performance ?? ""} />
-                      <input name="note" className="input" defaultValue={m.note ?? ""} />
-                      <button className="btn btn-sm">保存</button>
-                    </form>
-                    <form action={deleteModel.bind(null, m.id)}><ConfirmButton className="text-xs text-red-500" message={`删除型号 ${m.code}？`}>删除</ConfirmButton></form>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <form action={addModels.bind(null, s.id)} className="mt-3 flex flex-wrap gap-2">
-          <input name="codes" className="input max-w-md" placeholder="新增型号：MC-320，或 MC-320至MC-325，或 MC-330/331" />
-          <button className="btn">添加型号</button>
-        </form>
-      </div>
     </div>
   );
 }

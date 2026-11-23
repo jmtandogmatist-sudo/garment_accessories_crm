@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { dayKey, parseDay } from "@/lib/dates";
-import { pad } from "@/lib/codes";
+import { nextCode, parseTailSeq } from "@/lib/seq";
 
 const s = (f: FormData, k: string) => {
   const v = String(f.get(k) ?? "").trim();
@@ -61,11 +61,14 @@ export async function createIssue(f: FormData) {
     }
     if (!customerId) throw new Error("请选择客户");
     if (experimentId && !fabric) fabric = (await db.experiment.findUnique({ where: { id: experimentId } }))?.fabric ?? null;
-    const k = "PI-" + dayKey(new Date()).slice(2).replace(/-/g, "");
-    const count = await db.issue.count({ where: { no: { startsWith: k } } });
+    const k = `PI-${dayKey(new Date()).slice(2).replace(/-/g, "")}-`;
+    const no = await nextCode(k, 2, async (t) => {
+      const last = await t.issue.findFirst({ where: { no: { startsWith: k } }, orderBy: { no: "desc" }, select: { no: true } });
+      return parseTailSeq(last?.no, k);
+    });
     const issue = await db.issue.create({
       data: {
-        no: `${k}-${pad(count + 1)}`, title, description, problemType, severity: s(f, "severity") ?? "一般",
+        no, title, description, problemType, severity: s(f, "severity") ?? "一般",
         customerId, factoryId, orderId, shipmentId: n(f, "shipmentId"), experimentId, schemeId, modelCode, fabric,
         qtyAffected: s(f, "qtyAffected"), reportedBy: s(f, "reportedBy"), reportedAt: s(f, "reportedAt") ? new Date(s(f, "reportedAt") + ":00+08:00") : new Date(),
         ownerId: n(f, "ownerId") ?? u.id, dueDate: s(f, "dueDate") ? parseDay(s(f, "dueDate")!) : null,

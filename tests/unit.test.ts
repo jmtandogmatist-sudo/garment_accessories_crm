@@ -1,0 +1,234 @@
+/**
+ * 单元测试：不依赖数据库和页面的纯计算逻辑。
+ * 运行：npm run test:unit
+ */
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+import { lookupListPrice, amountOf, toMeters, round, type SeriesPriceInfo } from "../src/lib/pricing";
+import { expandModelCodes, pad } from "../src/lib/codes";
+import { dayKey, parseDay, dayDiff, addDays } from "../src/lib/dates";
+import { risk, unmadeHours, shippedByItem, stuckAt, isOpen } from "../src/lib/orders";
+import { parseMcWorkbook, parseYayinWorkbook, parseAnyQuote, type ParsedSeries } from "../src/lib/quoteParser";
+import { pickSections, ORDER_SECTIONS } from "../src/lib/export/sections";
+import { rmbUpper, suggestRebate, r2, payStatus } from "../src/lib/finance";
+import { toBase, skuKey, skuLabel, isExpired } from "../src/lib/inventory";
+import { differs } from "../src/lib/issues";
+import { parseId } from "../src/lib/params";
+import { checkRateLimit } from "../src/lib/rateLimit";
+import { can, rolePermissions } from "../src/lib/policy";
+import { makeConfirmToken, verifyConfirmToken } from "../src/lib/confirmToken";
+
+const mc = parseMcWorkbook("prisma/seed-data/mc.xlsx");
+const yy = parseYayinWorkbook("prisma/seed-data/yayin.xls");
+const info = (s: ParsedSeries): SeriesPriceInfo => ({ id: 1, pricingUnit: s.pricingUnit, minWidth: s.minWidth ?? null, metersPerRoll: s.metersPerRoll ?? 100, defaultMarkup: 1.25, prices: s.prices.map((p) => ({ ...p })), fullWidths: s.fullWidths });
+const find = (list: ParsedSeries[], name: string, model?: string) => list.find((s) => s.name === name && (!model || s.modelRange === model))!;
+
+describe("报价单解析", () => {
+  test("MC 报价单：51 个系列、693 条价格", () => {
+    assert.equal(mc.length, 51);
+    assert.equal(mc.reduce((a, s) => a + s.prices.length, 0), 693);
+  });
+  test("雅寅报价单：15 个系列、246 条价格、返点条款 6 行", () => {
+    assert.equal(yy.series.length, 15);
+    assert.equal(yy.series.reduce((a, s) => a + s.prices.length, 0), 246);
+    assert.equal(yy.footer.filter((l) => l.includes("折")).length, 5);
+    assert.ok(yy.footer.some((l) => l.includes("代发")));
+  });
+  test("MC-301 系列：0.25×12mm 含税 0.32 / 不含税 0.30，整幅 25 元/㎡", () => {
+    const s = find(mc, "三层网布热封胶带", "MC-301至MC-319");
+    const p = s.prices.find((x) => x.thickness === 0.25 && x.width === 12)!;
+    assert.deepEqual([p.priceTax, p.priceNoTax], [0.32, 0.3]);
+    assert.equal(s.fullWidths.find((f) => f.thickness === 0.25)!.pricePerSqm, 25);
+  });
+  test("雅寅三层带：最小计价宽度 12mm；PU 类 15mm、100 米/盘", () => {
+    assert.equal(find(yy.series, "三层带42/43系列 （可特）").minWidth, 12);
+    const pu = yy.series.find((s) => s.name.includes("Y-31"))!;
+    assert.deepEqual([pu.minWidth, pu.metersPerRoll], [15, 100]);
+  });
+  test("整幅产品按平方米计价（热熔双面胶 MC-3108）", () => {
+    const s = find(mc, "热熔双面胶", "MC-3108");
+    assert.equal(s.pricingUnit, "平方米");
+    assert.equal(s.prices.find((p) => p.thickness === 0.1)!.priceTax, 4.8);
+  });
+  test("自动识别格式", () => {
+    assert.equal(parseAnyQuote("prisma/seed-data/mc.xlsx").series.length, 51);
+    assert.equal(parseAnyQuote("prisma/seed-data/yayin.xls").series.length, 15);
+  });
+});
+
+describe("价格计算", () => {
+  const s301 = info(find(mc, "三层网布热封胶带", "MC-301至MC-319"));
+  test("标准规格：直接取价格表", () => {
+    assert.deepEqual(lookupListPrice(s301, 0.25, 12, true), { price: 0.32, source: "价格表", note: undefined });
+    assert.equal(lookupListPrice(s301, 0.25, 12, false).price, 0.3);
+  });
+  test("非标宽度 21mm：按整幅价 25 元/㎡ 推算，不含税 0.525", () => {
+    const r = lookupListPrice(s301, 0.25, 21, false);
+    assert.equal(r.source, "整幅价推算");
+    assert.equal(r.price, 0.525);
+    const t = lookupListPrice(s301, 0.25, 21, true).price;
+    assert.ok(t > 0.54 && t < 0.58, `含税推算价应在 0.54–0.58，实际 ${t}`);
+  });
+  test("低于最小计价宽度：按最小宽度计价（雅寅三层带 10mm → 12mm 价 0.42）", () => {
+    const s = info(find(yy.series, "三层带42/43系列 （可特）"));
+    const r = lookupListPrice(s, 0.32, 10, true);
+    assert.equal(r.source, "最小宽度计价");
+    assert.equal(r.price, 0.42);
+  });
+  test("平方米计价：不需要宽度", () => {
+    assert.equal(lookupListPrice(info(find(mc, "热熔双面胶", "MC-3108")), 0.1, null, true).price, 4.8);
+  });
+  test("没有厚度 / 找不到价格：返回 0 且来源为'无'", () => {
+    assert.equal(lookupListPrice(s301, null, 12, true).source, "无");
+    assert.equal(lookupListPrice(s301, 0.99, 12, true).source, "无");
+  });
+  test("没有整幅价的系列：按同厚度每毫米均价推算（雅寅 13.5mm）", () => {
+    const s = info(find(yy.series, "三层带42/43系列 （可特）"));
+    const r = lookupListPrice(s, 0.32, 13.5, true);
+    assert.equal(r.source, "整幅价推算");
+    assert.ok(Math.abs(r.price - 0.4725) < 0.002, `应约 0.4725，实际 ${r.price}`);
+  });
+  test("金额：按盘下单换算成米（12 盘 × 100 米 × 0.53 = 636）", () => {
+    assert.equal(amountOf(12, "盘", 0.53, 100), 636);
+    assert.equal(amountOf(5000, "米", 0.95, 100), 4750);
+    assert.equal(amountOf(500, "平方米", 6, null), 3000);
+    assert.equal(toMeters(12, "盘", 100), 1200);
+    assert.equal(toMeters(500, "平方米", null), null);
+  });
+  test("金额四舍五入到分（0.1 + 0.2 类浮点误差）", () => {
+    assert.equal(amountOf(3, "米", 0.1, null), 0.3);
+    assert.equal(amountOf(1005, "米", 0.335, null), 336.68);
+    assert.equal(round(0.42 * 1.25), 0.525);
+  });
+});
+
+describe("型号写法展开（导入报价单时用）", () => {
+  test("范围 / 斜杠 / 后缀", () => {
+    assert.equal(expandModelCodes("MC-301至MC-319").length, 19);
+    assert.deepEqual(expandModelCodes("MC-445/454B/455"), ["MC-445", "MC-454B", "MC-455"]);
+    assert.equal(expandModelCodes("MC-230H至MC-249H").length, 20);
+    assert.equal(expandModelCodes("MC-230H至MC-249H")[0], "MC-230H");
+    assert.deepEqual(expandModelCodes("Y-483/484"), ["Y-483", "Y-484"]);
+    assert.equal(pad(3), "03");
+  });
+});
+
+describe("日期与交期风险", () => {
+  const now = new Date("2026-11-09T12:00:00+08:00");
+  const o = (status: string, dueOffset: number) => ({ status, dueDate: parseDay(dayKey(addDays(now, dueOffset))) });
+  test("按上海时区取日期（凌晨不会算成前一天）", () => {
+    assert.equal(dayKey(new Date("2026-11-09T00:30:00+08:00")), "2026-11-09");
+    assert.equal(dayKey(new Date("2026-11-08T16:30:00Z")), "2026-11-09");
+    assert.equal(dayDiff(parseDay("2026-11-12"), now), 3);
+  });
+  test("交期前 3 天变黄，过交期变红，超过 3 天不提示", () => {
+    assert.equal(risk(o("已确认", 4), now).level, null);
+    assert.equal(risk(o("已确认", 3), now).level, "yel");
+    assert.equal(risk(o("已确认", 0), now).label, "今天");
+    assert.deepEqual([risk(o("已下采购", -6), now).level, risk(o("已下采购", -6), now).label], ["red", "逾期 6 天"]);
+  });
+  test("全部发货 / 已完成 / 已取消不再算逾期，但全部发货仍算进行中", () => {
+    for (const s of ["全部发货", "已完成", "已取消"]) assert.equal(risk(o(s, -5), now).level, null);
+    assert.equal(isOpen("全部发货"), true);
+    assert.equal(isOpen("已完成"), false);
+  });
+  test("接单超时：只对'已接单'计算小时数", () => {
+    assert.equal(unmadeHours({ status: "已接单", receivedAt: new Date(now.getTime() - 5 * 3600000) }, now), 5);
+    assert.equal(unmadeHours({ status: "已制单", receivedAt: new Date(now.getTime() - 5 * 3600000) }, now), 0);
+  });
+  test("已发数量汇总和'卡在哪'", () => {
+    const order = { status: "部分发货", dueDate: now, receivedAt: now, confirmSentAt: null, shipMode: "供应商直发", items: [{ id: 1, qty: 12000, unit: "米" }], purchases: [{ status: "部分到货" }], shipments: [{ items: [{ orderItemId: 1, qty: 4000 }] }, { items: [{ orderItemId: 1, qty: 4000 }] }] };
+    assert.equal(shippedByItem(order).get(1), 8000);
+    assert.equal(stuckAt(order, now), "已发 2 批，还剩 4000 米 未发");
+    assert.equal(stuckAt({ ...order, status: "已确认" }, now), "还没下采购单");
+  });
+});
+
+describe("对账与金额", () => {
+  test("人民币大写", () => {
+    const cases: [number, string][] = [[2945, "贰仟玖佰肆拾伍元整"], [1040, "壹仟零肆拾元整"], [100000, "壹拾万元整"], [10005, "壹万零伍元整"], [0.35, "叁角伍分"], [160.07, "壹佰陆拾元零柒分"], [-160, "负壹佰陆拾元整"], [0, "零元整"], [120030.9, "壹拾贰万零叁拾元玖角"]];
+    for (const [n, s] of cases) assert.equal(rmbUpper(n), s, `${n}`);
+  });
+  test("供应商返点：按雅寅规则分档", () => {
+    const rule = yy.footer.join("\n");
+    assert.equal(suggestRebate(rule, 80000)!.rebate, 0);
+    assert.deepEqual([suggestRebate(rule, 150000)!.rate, suggestRebate(rule, 150000)!.rebate], [9.8, 3000]);
+    assert.equal(suggestRebate(rule, 350000)!.rebate, 14000);
+    assert.equal(suggestRebate(rule, 900000)!.rate, 9.3);
+    assert.equal(suggestRebate(null, 100000), null);
+    assert.equal(suggestRebate("没有规则的文字", 100000), null);
+  });
+  test("档位边界：正好 20 万进入下一档（9.6 折）", () => {
+    assert.equal(suggestRebate(yy.footer.join("\n"), 200000)!.rate, 9.6);
+  });
+  test("收款状态", () => {
+    const st = (amount: number, paid: number[]) => ({ amount, status: "已确认", payments: paid.map((a) => ({ amount: a })) });
+    assert.equal(payStatus(st(1000, []), "customer"), "未收款");
+    assert.equal(payStatus(st(1000, [400]), "customer"), "部分收款");
+    assert.equal(payStatus(st(1000, [400, 600]), "customer"), "已收清");
+    assert.equal(payStatus(st(1000, [1000]), "supplier"), "已付清");
+    assert.equal(r2(0.1 + 0.2), 0.3);
+  });
+});
+
+describe("库存换算", () => {
+  test("盘 → 米；平方米保持", () => {
+    assert.deepEqual(toBase(12, "盘", { qty: 12, meters: 1200 }), { qty: 1200, unit: "米" });
+    assert.deepEqual(toBase(3, "盘", null), { qty: 300, unit: "米" });
+    assert.deepEqual(toBase(500, "平方米", null), { qty: 500, unit: "平方米" });
+  });
+  test("规格键：型号不分大小写，颜色去空格", () => {
+    assert.equal(skuKey({ modelCode: "mc-305", thickness: 0.3, width: 15, color: " 黑 ", unit: "米" }), skuKey({ modelCode: "MC-305", thickness: 0.3, width: 15, color: "黑", unit: "米" }));
+    assert.equal(skuLabel({ modelCode: "MC-305", thickness: 0.3, width: 15, color: "黑", unit: "米" }), "MC-305 0.3×15mm 黑");
+  });
+});
+
+describe("其他", () => {
+  test("导出模块筛选：不传 = 全部；非法值忽略", () => {
+    assert.equal(pickSections(null, ORDER_SECTIONS).size, ORDER_SECTIONS.length);
+    assert.deepEqual([...pickSections("items,xxx,info", ORDER_SECTIONS)].sort(), ["info", "items"]);
+  });
+  test("实验条件与工厂条件比较：忽略空格", () => {
+    assert.equal(differs("160℃", "160 ℃"), false);
+    assert.equal(differs("160℃", "145℃"), true);
+    assert.equal(differs(null, "145℃"), false);
+  });
+  test("路由 ID 解析：仅允许正整数", () => {
+    assert.equal(parseId("123"), 123);
+    for (const bad of ["", "0", "-1", "abc", "12.3", "../.env", "1\0", null, undefined]) {
+      assert.equal(parseId(bad), null, `应拒绝 ${String(bad)}`);
+    }
+  });
+  test("保质期过期判定：到期当天仍可用，次日起过期", () => {
+    const now = new Date("2026-11-21T12:00:00+08:00");
+    assert.equal(isExpired(null, now), false);
+    assert.equal(isExpired(parseDay("2026-11-22"), now), false);
+    assert.equal(isExpired(parseDay("2026-11-21"), now), false);
+    assert.equal(isExpired(parseDay("2026-11-20"), now), true);
+  });
+  test("滑动窗口限流：超阈值拦截", () => {
+    const k = `unit-rl-${Date.now()}`;
+    assert.equal(checkRateLimit(k, 2, 60_000).ok, true);
+    assert.equal(checkRateLimit(k, 2, 60_000).ok, true);
+    assert.equal(checkRateLimit(k, 2, 60_000).ok, false);
+  });
+  test("RBAC 策略矩阵：多角色取权限并集且边界清晰", () => {
+    assert.equal(can({ roles: ["老板"] }, "audit:read"), true);
+    assert.equal(can({ roles: ["财务"] }, "finance:manage"), true);
+    assert.equal(can({ roles: ["财务"] }, "users:manage"), false);
+    assert.equal(can({ roles: ["业务", "仓库"] }, "inventory:write"), true);
+    assert.equal(can({ roles: ["业务", "跟单"] }, "cost:read"), false);
+    assert.equal(rolePermissions(["实验", "业务"]).has("experiment:write"), true);
+    assert.equal(rolePermissions(["实验", "业务"]).has("order:write"), true);
+  });
+  test("客户安全确认 Token：签发、验证、防篡改与过期失效", () => {
+    process.env.SESSION_SECRET = process.env.SESSION_SECRET || "unit-test-secret-key-123456";
+    const tk = makeConfirmToken(42, 1700000000000, 60_000);
+    const ok = verifyConfirmToken(tk);
+    assert.deepEqual({ oid: ok?.oid, v: ok?.v }, { oid: 42, v: 1700000000000 });
+    assert.equal(verifyConfirmToken(tk + "x"), null);
+    assert.equal(verifyConfirmToken("bad.token"), null);
+    const expired = makeConfirmToken(42, 1700000000000, -1000);
+    assert.equal(verifyConfirmToken(expired), null);
+  });
+});

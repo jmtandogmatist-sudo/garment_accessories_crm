@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import crypto from "crypto";
 import { db } from "./db";
+import { can, type Permission } from "./policy";
 
 const COOKIE = "sid";
 const MAX_AGE = 60 * 60 * 24 * 30; // 30 天
@@ -39,7 +40,13 @@ function readToken(token?: string): { uid: number; pv: number } | null {
 
 export async function setSession(userId: number) {
   const u = await db.user.findUniqueOrThrow({ where: { id: userId } });
-  (await cookies()).set(COOKIE, makeToken(userId, u.passwordChangedAt?.getTime() ?? 0), { httpOnly: true, sameSite: "lax", path: "/", maxAge: MAX_AGE });
+  (await cookies()).set(COOKIE, makeToken(userId, u.passwordChangedAt?.getTime() ?? 0), {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: MAX_AGE,
+  });
 }
 
 export async function clearSession() {
@@ -62,7 +69,20 @@ export async function getUser(): Promise<CurrentUser | null> {
   if (!u || !u.active) return null;
   if ((u.passwordChangedAt?.getTime() ?? 0) !== tk.pv) return null; // 密码改过，旧登录失效
   const roles = u.roles.split(",").map((r) => r.trim()).filter(Boolean);
-  return { id: u.id, name: u.name, roles, canSeeCost: roles.includes("老板") || roles.includes("财务"), isAdmin: roles.includes("老板"), mustChangePassword: u.mustChangePassword };
+  return {
+    id: u.id,
+    name: u.name,
+    roles,
+    canSeeCost: can({ roles }, "cost:read"),
+    isAdmin: can({ roles }, "users:manage"),
+    mustChangePassword: u.mustChangePassword,
+  };
+}
+
+export async function requirePermission(perm: Permission) {
+  const u = await requireUser();
+  if (!can(u, perm)) throw new Error(`没有权限执行该操作（需要 ${perm}）`);
+  return u;
 }
 
 export async function requireUser() {

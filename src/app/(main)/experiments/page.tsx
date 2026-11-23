@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { queryExperiments } from "@/lib/orderQuery";
+import { quickReceive } from "@/actions/experiments";
 import { requireUser } from "@/lib/auth";
 import { fmtDate } from "@/lib/dates";
 
@@ -20,7 +21,7 @@ export default async function ExperimentsPage({ searchParams }: { searchParams: 
       </div>
       <div className="card overflow-x-auto p-0">
         <table className="tbl">
-          <thead><tr><th>编号</th><th>客户</th><th>面料</th><th>胶条</th><th>工艺</th><th>执行方</th><th>测试项</th><th>结论</th><th>方案</th><th>日期</th></tr></thead>
+          <thead><tr><th>编号</th><th>客户</th><th>面料</th><th>胶条</th><th>工艺</th><th>执行方</th><th>测试项</th><th>结论</th><th>方案</th><th>日期</th><th></th></tr></thead>
           <tbody>
             {list.map((e) => (
               <tr key={e.id}>
@@ -34,9 +35,10 @@ export default async function ExperimentsPage({ searchParams }: { searchParams: 
                 <td><span className={`badge ${e.conclusion === "通过" ? "b-grn" : e.conclusion === "不通过" ? "b-red" : "b-yel"}`}>{e.conclusion}</span></td>
                 <td>{e.schemes.map((s) => s.code).join("、") || "—"}</td>
                 <td>{fmtDate(e.testDate)}</td>
+                <td>{e.conclusion === "通过" && <form action={quickReceive.bind(null, e.id)}><button className="btn btn-sm whitespace-nowrap">一键接单</button></form>}</td>
               </tr>
             ))}
-            {!list.length && <tr><td colSpan={10} className="py-6 text-center text-gray-400">没有记录</td></tr>}
+            {!list.length && <tr><td colSpan={11} className="py-6 text-center text-gray-400">没有记录</td></tr>}
           </tbody>
         </table>
       </div>

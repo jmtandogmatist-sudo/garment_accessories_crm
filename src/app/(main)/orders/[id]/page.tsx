@@ -5,16 +5,24 @@ import { requireUser } from "@/lib/auth";
 import { FLOW, RETURN_FLOW, EDITABLE, risk, statusColor, stuckAt, shippedByItem, fmtNum, spec, isOpen } from "@/lib/orders";
 import { fmtDate, fmtDateFull, fmtDateTime, dayKey } from "@/lib/dates";
 import ConfirmButton from "@/components/ConfirmButton";
+import { availableQty, toBase } from "@/lib/inventory";
 import Attachments from "@/components/Attachments";
+import { ExportProvider, ExportCheck, ExportButtons } from "@/components/ExportPicker";
+import { ORDER_SECTIONS } from "@/lib/export/sections";
+import { OrderExperimentsCard } from "@/components/OrderExperiments";
 import { issueColor } from "@/lib/issues";
+import { parseId } from "@/lib/params";
+import { makeConfirmToken } from "@/lib/confirmToken";
+import CopyLinkButton from "@/components/CopyLinkButton";
 import {
   markConfirmSent, confirmOrder, requestChange, changeOrder, createPurchases, recordArrival, addShipment, updateShipment,
-  deleteShipment, toggleSigned, completeOrder, cancelOrder, addFollowUp, receiveReturn, completeReturn,
+  deleteShipment, toggleSigned, completeOrder, cancelOrder, addFollowUp, receiveReturn, completeReturn, useStock,
 } from "@/actions/orders";
 
 export default async function OrderDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ err?: string; msg?: string }> }) {
   const u = await requireUser();
-  const id = Number((await params).id);
+  const id = parseId((await params).id);
+  if (!id) notFound();
   const { err, msg } = await searchParams;
   const o = await db.order.findUnique({
     where: { id },
@@ -50,17 +58,29 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
   for (const p of livePurchases) for (const pi of p.items) if (pi.orderItemId) arrivedByItem.set(pi.orderItemId, (arrivedByItem.get(pi.orderItemId) ?? 0) + pi.arrivedQty);
 
   const flow = isReturn ? RETURN_FLOW : FLOW;
-  const step = (flow as readonly string[]).indexOf(o.status);
+  const step = (flow as readonly string[]).indexOf(o.status === "库存备货" ? "已下采购" : o.status);
+  // 每行的库存（换算回订单单位）：用于"用库存备货"和"经我方仓库"发货
+  const stockByItem = new Map<number, { have: number; need: number; unit: string; inOrderUnit: number }>();
+  if (!isReturn && ["已确认", "已下采购", "库存备货", "部分发货"].includes(o.status)) {
+    for (const it of o.items) {
+      const need = toBase(it.qty, it.unit, it);
+      const have = await availableQty({ modelCode: it.modelCode, thickness: it.thickness, width: it.width, color: it.color, unit: need.unit }, undefined, db, { excludeOrderId: o.id });
+      const factor = need.qty && it.qty ? need.qty / it.qty : 1;
+      stockByItem.set(it.id, { have, need: need.qty, unit: need.unit, inOrderUnit: Math.floor((have / factor) * 1000) / 1000 });
+    }
+  }
+  const stockEnough = o.items.length > 0 && o.items.every((it) => (stockByItem.get(it.id)?.have ?? 0) >= (stockByItem.get(it.id)?.need ?? Infinity) - 1e-6);
   const stepTime: Record<string, Date | null> = {
     已接单: o.receivedAt, 已制单: o.madeAt, 待客户确认: o.confirmSentAt, 已确认: o.confirmedAt,
-    已下采购: livePurchases[0]?.createdAt ?? null, 部分发货: o.shipments[0]?.shipDate ?? null,
+    已下采购: livePurchases[0]?.createdAt ?? o.confirmedAt ?? null, 部分发货: o.shipments[0]?.shipDate ?? null,
     待退回: o.madeAt, 已收退货: o.returnReceivedAt,
   };
-  const canChange = ["已确认", "已下采购"].includes(o.status) && !o.shipments.length;
+  const canChange = ["已确认", "已下采购", "库存备货"].includes(o.status) && !o.shipments.length;
   const canCancel = isOpen(o.status) && !o.shipments.length;
   const arrLabel = o.shipMode === "经我方仓库" ? "到仓" : "供应商已发";
 
   return (
+    <ExportProvider storageKey="order" sections={ORDER_SECTIONS}>
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -80,8 +100,7 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
           {EDITABLE.includes(o.status) && <Link href={`/orders/${o.id}/edit`} className="btn btn-primary">{o.status === "已接单" ? "去制单" : "修改订单"}</Link>}
           {o.items.length > 0 && !isReturn && <Link href={`/orders/${o.id}/confirm`} className="btn">确认单</Link>}
           <Link href={`/orders/new?copy=${o.id}`} className="btn">复制为新订单</Link>
-          <a href={`/api/export/order/${o.id}?format=pdf`} className="btn">导出 PDF</a>
-          <a href={`/api/export/order/${o.id}?format=docx`} className="btn">导出 Word</a>
+          <ExportButtons base={`/api/export/order/${o.id}`} />
         </div>
       </div>
 
@@ -112,8 +131,17 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
         </div>
       )}
       {o.status === "待客户确认" && (
-        <div className="card border-amber-200 bg-amber-50">
-          <div className="mb-2">确认单 {fmtDateTime(o.confirmSentAt)} 已发出，等待客户回复。<b>客户确认之前不能下采购单。</b></div>
+        <div className="card border-amber-200 bg-amber-50/70">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div>确认单 {fmtDateTime(o.confirmSentAt)} 已发出，等待客户回复。<b>客户确认之前不能下采购单。</b></div>
+            {o.confirmSentAt && (
+              <CopyLinkButton
+                path={`/confirm/${makeConfirmToken(o.id, o.confirmSentAt.getTime())}`}
+                label="复制客户在线确认链接"
+                className="btn btn-sm btn-teal"
+              />
+            )}
+          </div>
           <form action={confirmOrder.bind(null, o.id)} className="flex flex-wrap gap-2">
             <input name="confirmedBy" className="input max-w-56" placeholder="确认人，如：周小姐微信回复" />
             <input name="confirmNote" className="input max-w-72" placeholder="备注（可选）" />
@@ -124,8 +152,14 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
       )}
       {o.status === "已确认" && (
         <div className="card flex flex-wrap items-center justify-between gap-3 border-blue-200 bg-blue-50">
-          <div>客户已确认（{o.confirmedBy}，{fmtDateTime(o.confirmedAt)}）。下一步：下采购单，{o.supplier ? `全部向 ${o.supplier.name} 采购` : "系统会按产品所属供应商自动拆单"}。</div>
-          <form action={createPurchases.bind(null, o.id)}><button className="btn btn-primary">下采购单</button></form>
+          <div>
+            客户已确认（{o.confirmedBy}，{fmtDateTime(o.confirmedAt)}）。下一步：下采购单，{o.supplier ? `全部向 ${o.supplier.name} 采购` : "系统会按产品所属供应商自动拆单"}；或者库存够的话直接从仓库发。
+            <div className="mt-1 text-[13px]">库存：{o.items.map((it) => { const s = stockByItem.get(it.id); return <span key={it.id} className={`mr-3 ${s && s.have >= s.need - 1e-6 ? "text-emerald-700" : "text-gray-600"}`}>{it.modelCode} 需 {fmtNum(s?.need ?? 0)}{s?.unit}，有 {fmtNum(s?.have ?? 0)}{s?.unit}</span>; })}</div>
+          </div>
+          <div className="flex gap-2">
+            {stockEnough && <form action={useStock.bind(null, o.id)}><button className="btn">用库存备货</button></form>}
+            <form action={createPurchases.bind(null, o.id)}><button className="btn btn-primary">下采购单</button></form>
+          </div>
         </div>
       )}
       {o.status === "全部发货" && (
@@ -139,7 +173,7 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
       {isReturn && (
         <div className="card border-amber-200 bg-amber-50">
           <h3 className="card-title">退换货处理：{o.returnReason} · {o.returnHandling} · 责任方 {o.returnResponsible}</h3>
-          {["待退回", "已收退货"].includes(o.status) && o.items.some((it) => it.receivedQty < it.qty) && (
+          {["待退回", "已收退货"].includes(o.status) && o.returnHandling !== "补差价" && o.items.some((it) => it.receivedQty < it.qty) && (
             <form action={receiveReturn.bind(null, o.id)} className="mb-3 space-y-2 rounded-lg border border-dashed border-amber-300 bg-white p-3">
               <div className="text-[13px] font-medium">① 登记收到客户退回的货</div>
               <div className="grid gap-2 md:grid-cols-3">
@@ -157,9 +191,9 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
               <button className="btn btn-primary">登记收到退货</button>
             </form>
           )}
-          {o.status === "已收退货" && (
+          {(o.status === "已收退货" || (o.status === "待退回" && o.returnHandling === "补差价")) && (
             <div className="space-y-2 rounded-lg border border-dashed border-amber-300 bg-white p-3">
-              <div className="text-[13px] font-medium">② {o.returnHandling === "换货" ? "生成换货发货单，然后结束" : o.returnHandling === "退货" ? "登记退款 / 冲账，然后结束" : "登记补差金额，然后结束"}</div>
+              <div className="text-[13px] font-medium">{o.returnHandling === "补差价" ? "登记补差金额，然后结束（无需退货）" : o.returnHandling === "换货" ? "② 生成换货发货单，然后结束" : "② 登记退款 / 冲账，然后结束"}</div>
               {o.returnHandling === "换货" && (
                 <div className="flex flex-wrap items-center gap-2 text-[13px]">
                   {o.children.length ? <>换货发货单：{o.children.map((c) => <Link key={c.id} href={`/orders/${c.id}`} className="link">{c.no}（{c.status}）</Link>)}</> : <span className="text-amber-700">还没有换货发货单</span>}
@@ -178,7 +212,8 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
       )}
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <div className="card lg:col-span-2">
+        <div className="card relative lg:col-span-2">
+          <ExportCheck k="items" />
           <h3 className="card-title">{isReturn ? "退换货明细" : "订单明细"}</h3>
           <div className="overflow-x-auto">
             <table className="tbl">
@@ -218,7 +253,8 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
           </div>
         </div>
 
-        <div className="card">
+        <div className="card relative">
+          <ExportCheck k="info" />
           <h3 className="card-title">基本信息</h3>
           <dl className="grid grid-cols-[84px_1fr] gap-y-1.5 text-[13px]">
             <dt className="sub">客户</dt><dd><Link href={`/customers/${o.customerId}`} className="link">{o.customer.name}</Link></dd>
@@ -240,7 +276,8 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
 
       {!isReturn && (
         <div className="grid gap-4 lg:grid-cols-2">
-          <div className="card">
+          <div className="card relative">
+            <ExportCheck k="purchases" />
             <h3 className="card-title">采购单</h3>
             {o.purchases.length ? (
               <div className="space-y-3">
@@ -277,7 +314,8 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
             ) : <div className="sub">{o.status === "已确认" ? "客户已确认，可以下采购单。" : "客户确认后才能下采购单。"}</div>}
           </div>
 
-          <div className="card">
+          <div className="card relative">
+            <ExportCheck k="shipments" />
             <h3 className="card-title">发货批次</h3>
             {o.shipments.length > 0 && (
               <div className="mb-3 space-y-2">
@@ -306,7 +344,7 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
                 ))}
               </div>
             )}
-            {["已下采购", "部分发货"].includes(o.status) ? (
+            {["已下采购", "库存备货", "部分发货"].includes(o.status) ? (
               <form action={addShipment.bind(null, o.id)} className="space-y-2 rounded-lg border border-dashed border-gray-300 p-3">
                 <div className="text-[13px] font-medium">登记第 {Math.max(0, ...o.shipments.map((s) => s.batchNo)) + 1} 批发货</div>
                 <div className="grid grid-cols-3 gap-2">
@@ -316,7 +354,7 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
                 </div>
                 {o.items.map((it) => {
                   const left = Math.max(0, it.qty - (shipped.get(it.id) ?? 0));
-                  const inStock = o.shipMode === "经我方仓库" ? Math.max(0, (arrivedByItem.get(it.id) ?? 0) - (shipped.get(it.id) ?? 0)) : left;
+                  const inStock = o.shipMode === "经我方仓库" ? Math.max(0, stockByItem.get(it.id)?.inOrderUnit ?? 0) : left;
                   const max = Math.min(left, inStock);
                   return (
                     <div key={it.id} className="flex flex-wrap items-center gap-2 text-[13px]">
@@ -327,7 +365,7 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
                   );
                 })}
                 <button className="btn btn-primary">登记发货</button>
-                {o.shipMode === "经我方仓库" && <p className="sub">经我方仓库的订单，只能发已经登记到仓的数量。</p>}
+                {o.shipMode === "经我方仓库" && <p className="sub">经我方仓库的订单：发货时自动从库存出库（先到期、先入库的批次先出），库存不够发不了。</p>}
               </form>
             ) : !o.shipments.length && <div className="sub">下采购单后可以登记发货，支持分多批。</div>}
           </div>
@@ -335,7 +373,8 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
       )}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <div className="card">
+        <div className="card relative">
+          <ExportCheck k="followups" />
           <h3 className="card-title">跟进记录</h3>
           <form action={addFollowUp.bind(null, o.id)} className="mb-3 flex gap-2">
             <input name="content" className="input" placeholder="如：供应商说后天出货，已告知客户" />
@@ -386,9 +425,13 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
       </div>
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="lg:col-span-2">
-          <Attachments ownerType="order" ownerId={o.id} back={`/orders/${o.id}`} title="附件（客户确认截图、签收单、现场照片）" defaultKind="确认截图" />
+          <div className="space-y-4">
+            <div className="relative"><ExportCheck k="experiments" /><OrderExperimentsCard orderId={o.id} customerId={o.customerId} /></div>
+            <div className="relative"><ExportCheck k="attachments" /><Attachments ownerType="order" ownerId={o.id} back={`/orders/${o.id}`} title="附件（客户确认截图、签收单、现场照片）" defaultKind="确认截图" /></div>
+          </div>
         </div>
-        <div className="card">
+        <div className="card relative">
+          <ExportCheck k="issues" />
           <h3 className="card-title">生产问题（{issues.length}）</h3>
           {issues.length > 0 && <ul className="mb-3 space-y-1 text-[13px]">{issues.map((x) => <li key={x.id}><Link href={`/issues/${x.id}`} className="link">{x.no} {x.title}</Link> <span className={`badge ${issueColor[x.status]}`}>{x.status}</span></li>)}</ul>}
           <Link href={`/issues/new?order=${o.id}`} className="btn">+ 登记生产问题</Link>
@@ -396,5 +439,6 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
         </div>
       </div>
     </div>
+    </ExportProvider>
   );
 }

@@ -5,7 +5,7 @@ import { previewImport, applyImport, type ImportPreview } from "@/actions/produc
 export default function ImportForm({ suppliers, defaultSupplier }: { suppliers: { id: number; name: string }[]; defaultSupplier?: string }) {
   const [state, action, pending] = useActionState<ImportPreview | null, FormData>(previewImport, null);
   const p = state && !state.error ? state : null;
-  const tot = p ? p.rows.reduce((a, r) => ({ s: a.s + (r.status === "新系列" ? 1 : 0), n: a.n + r.newPrices, c: a.c + r.changed.length, same: a.same + r.same, m: a.m + r.newModels }), { s: 0, n: 0, c: 0, same: 0, m: 0 }) : null;
+  const tot = p ? p.rows.reduce((a, r) => ({ s: a.s + (r.status === "新系列" ? 1 : 0), n: a.n + r.newPrices, c: a.c + r.changed.length, same: a.same + r.same }), { s: 0, n: 0, c: 0, same: 0 }) : null;
   return (
     <div className="space-y-4">
       <form action={action} className="card space-y-3">
@@ -25,11 +25,11 @@ export default function ImportForm({ suppliers, defaultSupplier }: { suppliers: 
           <h3 className="card-title">② 预览：{p.supplier} · {p.format}</h3>
           <div className="flex flex-wrap gap-2 text-[13px]">
             <span className="badge b-blue">新系列 {tot.s}</span><span className="badge b-grn">新增价格 {tot.n}</span>
-            <span className="badge b-yel">调价 {tot.c}</span><span className="badge b-gray">不变 {tot.same}</span><span className="badge b-gray">新型号 {tot.m}</span>
+            <span className="badge b-yel">调价 {tot.c}</span><span className="badge b-gray">不变 {tot.same}</span>
           </div>
           <div className="max-h-[420px] overflow-auto">
             <table className="tbl">
-              <thead><tr><th>系列</th><th>型号</th><th>状态</th><th>新增价格</th><th>调价（含税，旧 → 新）</th><th>不变</th><th>新型号</th></tr></thead>
+              <thead><tr><th>系列</th><th>型号</th><th>状态</th><th>新增价格</th><th>调价（含税，旧 → 新）</th><th>不变</th></tr></thead>
               <tbody>
                 {p.rows.map((r, i) => (
                   <tr key={i}>
@@ -37,7 +37,7 @@ export default function ImportForm({ suppliers, defaultSupplier }: { suppliers: 
                     <td><span className={`badge ${r.status === "新系列" ? "b-blue" : "b-gray"}`}>{r.status}</span></td>
                     <td>{r.newPrices || "—"}</td>
                     <td className="text-[12px]">{r.changed.length ? <>{r.changed.slice(0, 4).map((c) => <div key={c.spec}>{c.spec}：{c.old} → <b className={c.now > c.old ? "text-red-600" : "text-emerald-700"}>{c.now}</b></div>)}{r.changed.length > 4 && <div className="sub">…共 {r.changed.length} 条</div>}</> : "—"}</td>
-                    <td>{r.same || "—"}</td><td>{r.newModels || "—"}</td>
+                    <td>{r.same || "—"}</td>
                   </tr>
                 ))}
               </tbody>

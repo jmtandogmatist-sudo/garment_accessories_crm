@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "./db";
 import type { SeriesPriceInfo } from "./pricing";
 
-export type FormSeries = SeriesPriceInfo & { name: string; supplier: string; models: string[] };
+export type FormSeries = SeriesPriceInfo & { name: string; supplier: string; modelRange: string | null };
 export type FormCustomer = {
   id: number;
   name: string;
@@ -17,7 +17,7 @@ export type FormCustomer = {
 
 export async function loadOrderFormData(canSeeCost: boolean) {
   const [series, customers, users, suppliers] = await Promise.all([
-    db.productSeries.findMany({ where: { active: true }, include: { prices: true, fullWidths: true, models: true, supplier: true }, orderBy: { id: "asc" } }),
+    db.productSeries.findMany({ where: { active: true }, include: { prices: true, fullWidths: true, supplier: true }, orderBy: { id: "asc" } }),
     db.customer.findMany({
       include: {
         factories: { include: { factory: true } },
@@ -41,7 +41,7 @@ export async function loadOrderFormData(canSeeCost: boolean) {
     metersPerRoll: s.metersPerRoll, defaultMarkup: s.defaultMarkup,
     prices: s.prices.map((p) => ({ thickness: p.thickness, width: p.width, priceTax: p.priceTax, priceNoTax: p.priceNoTax })),
     fullWidths: s.fullWidths.map((f) => ({ thickness: f.thickness, pricePerSqm: f.pricePerSqm })),
-    models: s.models.map((m) => m.code),
+    modelRange: s.modelRange,
   }));
 
   const fCustomers: FormCustomer[] = customers.map((c) => {

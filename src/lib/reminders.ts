@@ -2,6 +2,7 @@ import { db } from "./db";
 import { CLOSED, risk, stuckAt, unmadeHours, UNMADE_HOURS } from "./orders";
 import { OPEN_ISSUE } from "./issues";
 import { dayDiff, fmtDate, fmtDateFull } from "./dates";
+import { stockLots, skuKey, skuLabel, EXPIRY_WARN_DAYS } from "./inventory";
 
 export type Reminder = {
   level: "red" | "yel";
@@ -20,16 +21,36 @@ export const SIGN_WAIT_DAYS = 3; // 全部发货后多久没签收要提醒
 
 /** 按规则算出当前所有提醒（不存库，每次实时计算） */
 export async function computeReminders(now = new Date()): Promise<Reminder[]> {
-  const [orders, issues, users, statements, customers, suppliers] = await Promise.all([
+  const [orders, issues, inquiries, users, statements, customers, suppliers, lots, safety] = await Promise.all([
     db.order.findMany({
       where: { status: { notIn: CLOSED } },
-      include: { customer: true, items: true, shipments: { include: { items: true } }, purchases: true },
+      select: {
+        id: true, no: true, kind: true, status: true, dueDate: true, receivedAt: true, confirmSentAt: true, confirmedAt: true,
+        shipMode: true, returnHandling: true, note: true, followerId: true, salesId: true,
+        customer: { select: { name: true } },
+        items: { select: { id: true, qty: true, unit: true } },
+        shipments: { select: { shipDate: true, signed: true, items: { select: { orderItemId: true, qty: true } } } },
+        purchases: { select: { status: true } },
+      },
     }),
-    db.issue.findMany({ where: { status: { in: OPEN_ISSUE } } }),
-    db.user.findMany({ select: { id: true, name: true, roles: true } }),
-    db.statement.findMany({ where: { status: { in: ["已发送", "已确认"] } }, include: { payments: true } }),
+    db.issue.findMany({
+      where: { status: { in: OPEN_ISSUE } },
+      select: { id: true, no: true, title: true, status: true, severity: true, ownerId: true, dueDate: true },
+    }),
+    db.inquiry.findMany({
+      where: { status: "新线索" },
+      select: { id: true, no: true, type: true, company: true, contact: true, phone: true, ownerId: true, createdAt: true },
+      orderBy: { createdAt: "asc" },
+    }),
+    db.user.findMany({ where: { active: true }, select: { id: true, name: true, roles: true } }),
+    db.statement.findMany({
+      where: { status: { in: ["已发送", "已确认"] } },
+      select: { id: true, no: true, partyType: true, customerId: true, supplierId: true, amount: true, dueDate: true, payments: { select: { amount: true } } },
+    }),
     db.customer.findMany({ select: { id: true, name: true, salesId: true } }),
     db.supplier.findMany({ select: { id: true, name: true } }),
+    stockLots(),
+    db.safetyStock.findMany(),
   ]);
   const name = (ids: (number | null)[]) => [...new Set(ids.filter(Boolean))].map((i) => users.find((u) => u.id === i)?.name).filter(Boolean).join(" / ") || "未指定";
   const out: Reminder[] = [];
@@ -80,10 +101,41 @@ export async function computeReminders(now = new Date()): Promise<Reminder[]> {
     }
   }
 
+  // 官网新线索：已分配负责人则精准提醒负责人，否则提醒业务员和老板（超 2 小时标红）
+  const salesAndBoss = users.filter((u) => /业务|老板/.test(u.roles)).map((u) => u.id);
+  for (const inq of inquiries) {
+    const h = hours(inq.createdAt);
+    const owners = inq.ownerId ? [inq.ownerId] : salesAndBoss;
+    out.push({
+      level: h >= 2 ? "red" : "yel",
+      kind: "官网新线索",
+      key: `inquiry:${inq.id}`,
+      title: `${inq.no} ${inq.company}（${inq.type}）待联系`,
+      detail: `联系人：${inq.contact} ${inq.phone}${h >= 2 ? `，已提交 ${Math.floor(h)} 小时` : ""}`,
+      href: "/inquiries?tab=%E6%96%B0%E7%BA%BF%E7%B4%A2",
+      ownerIds: owners,
+      ownerNames: name(owners),
+    });
+  }
+
+  // 库存：低于安全库存、临期 / 过期（提醒仓库和老板）
+  const keepers = users.filter((u) => /仓库|老板/.test(u.roles)).map((u) => u.id);
+  for (const x of safety) {
+    const sku = { modelCode: x.modelCode, thickness: x.thickness || null, width: x.width || null, color: x.color || null, unit: x.unit };
+    const have = lots.filter((l) => skuKey(l) === skuKey(sku)).reduce((a, l) => a + l.qty, 0);
+    if (have < x.minQty) out.push({ level: "yel", kind: "库存不足", key: `low:${skuKey(sku)}`, title: `${skuLabel(sku)} 库存 ${Math.round(have * 100) / 100}${x.unit}，低于安全库存 ${x.minQty}${x.unit}`, detail: "请安排补货", href: `/inventory?q=${encodeURIComponent(x.modelCode)}`, ownerIds: keepers, ownerNames: name(keepers) });
+  }
+  for (const l of lots) {
+    if (!l.expiryDate || l.qty <= 1e-6) continue;
+    const d = dayDiff(l.expiryDate, now);
+    if (d > EXPIRY_WARN_DAYS) continue;
+    out.push({ level: d < 0 ? "red" : "yel", kind: "库存临期", key: `exp:${l.warehouseId}:${skuKey(l)}:${l.batchNo}`, title: `${skuLabel(l)} 批次 ${l.batchNo} 还有 ${Math.round(l.qty * 100) / 100}${l.unit}，${d < 0 ? `已过期 ${-d} 天` : `${d} 天后到期`}`, detail: d < 0 ? "过期胶条不要再发给客户，请处理（报废 / 退供应商）" : "优先安排使用", href: `/inventory?view=lot&q=${encodeURIComponent(l.batchNo)}`, ownerIds: keepers, ownerNames: name(keepers) });
+  }
+
   return out.sort((a, b) => (a.level === b.level ? 0 : a.level === "red" ? -1 : 1));
 }
 
-export const KIND_ORDER = ["订单逾期", "退货逾期未到", "接单未制单", "生产问题", "应收逾期", "3 天内到期", "客户未确认", "未下采购", "未签收", "应付到期"];
+export const KIND_ORDER = ["订单逾期", "退货逾期未到", "接单未制单", "生产问题", "官网新线索", "应收逾期", "3 天内到期", "客户未确认", "未下采购", "未签收", "应付到期", "库存不足", "库存临期"];
 
 // ---------- 设置 ----------
 export type NotifySettings = {
@@ -169,7 +221,7 @@ export async function sendWecom(content: string, kind: string, dedupeKey?: strin
 
 // ---------- 定时任务 ----------
 // 紧急提醒只推这几类，并且同一件事只推一次
-const URGENT_KINDS = ["接单未制单", "订单逾期", "生产问题"];
+const URGENT_KINDS = ["接单未制单", "订单逾期", "生产问题", "官网新线索"];
 
 export async function runScheduledReminders(now = new Date()) {
   const s = await getNotifySettings();

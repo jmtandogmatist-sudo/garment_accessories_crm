@@ -2,7 +2,7 @@ import "server-only";
 import fs from "fs";
 import PDFDocument from "pdfkit";
 import {
-  AlignmentType, BorderStyle, Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType,
+  AlignmentType, BorderStyle, Document, ImageRun, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType,
   PageOrientation, TableBorders, TableLayoutType,
 } from "docx";
 
@@ -15,7 +15,25 @@ export type Block =
   | { type: "heading"; text: string }
   | { type: "meta"; rows: [string, string][] }
   | { type: "table"; head: string[]; rows: string[][]; widths?: number[] }
-  | { type: "text"; text: string };
+  | { type: "text"; text: string }
+  | { type: "image"; data: Buffer; format: "png" | "jpg"; w: number; h: number; caption: string };
+
+/** 读 PNG / JPEG 的像素尺寸（用来按比例缩放），读不出返回 null */
+export function imageSize(buf: Buffer): { format: "png" | "jpg"; w: number; h: number } | null {
+  if (buf.length > 24 && buf.readUInt32BE(0) === 0x89504e47) return { format: "png", w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+  if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < buf.length) {
+      if (buf[i] !== 0xff) { i++; continue; }
+      const marker = buf[i + 1];
+      const len = buf.readUInt16BE(i + 2);
+      // SOF0–SOF15（不含 DHT / JPG / DAC）里存着宽高
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { format: "jpg", h: buf.readUInt16BE(i + 5), w: buf.readUInt16BE(i + 7) };
+      i += 2 + len;
+    }
+  }
+  return null;
+}
 
 export type ExportDoc = { blocks: Block[]; landscape?: boolean; footer?: string };
 
@@ -67,6 +85,17 @@ export async function renderPdf(doc: ExportDoc): Promise<Buffer> {
     } else if (b.type === "text") {
       pdf.fontSize(9.5).fillColor("#222").text(b.text, left, pdf.y, { width });
       pdf.moveDown(0.3);
+    } else if (b.type === "image") {
+      // 照片：按比例缩放，最宽占满版心，最高 330pt，一张放不下就换页
+      const s = Math.min(width / b.w, 330 / b.h, 1);
+      const dw = b.w * s;
+      const dh = b.h * s;
+      ensure(dh + 24);
+      const y = pdf.y;
+      pdf.image(b.data, left + (width - dw) / 2, y, { width: dw, height: dh });
+      pdf.y = y + dh + 3;
+      pdf.fontSize(8.5).fillColor("#666").text(b.caption, left, pdf.y, { width, align: "center" });
+      pdf.moveDown(0.6);
     } else if (b.type === "meta") {
       // 两列键值
       pdf.fontSize(9.5);
@@ -148,6 +177,12 @@ export async function renderDocx(doc: ExportDoc): Promise<Buffer> {
       children.push(new Paragraph({ heading: HeadingLevel.HEADING_2, spacing: { before: 240, after: 100 }, children: [run(b.text, { bold: true, size: 23, color: "1F2A44" })] }));
     } else if (b.type === "text") {
       children.push(new Paragraph({ spacing: { after: 80 }, children: [run(b.text)] }));
+    } else if (b.type === "image") {
+      // Word 里尺寸按像素（96dpi）：最宽占满版心，最高 440px
+      const maxW = W / 15;
+      const s = Math.min(maxW / b.w, 440 / b.h, 1);
+      children.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 120 }, children: [new ImageRun({ type: b.format, data: b.data, transformation: { width: Math.round(b.w * s), height: Math.round(b.h * s) } })] }));
+      children.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 160 }, children: [run(b.caption, { size: 16, color: "666666" })] }));
     } else if (b.type === "meta") {
       const rows: TableRow[] = [];
       for (let i = 0; i < b.rows.length; i += 2) {

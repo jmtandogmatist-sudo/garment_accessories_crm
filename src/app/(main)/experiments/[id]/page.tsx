@@ -4,13 +4,18 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { fmtDateFull } from "@/lib/dates";
 import Attachments from "@/components/Attachments";
+import { ExperimentOrdersCard } from "@/components/OrderExperiments";
 import { issueColor } from "@/lib/issues";
-import { saveResults, addTestToExperiment, removeTest, createScheme, toggleScheme } from "@/actions/experiments";
+import { ExportProvider, ExportCheck, ExportButtons } from "@/components/ExportPicker";
+import { EXPERIMENT_SECTIONS } from "@/lib/export/sections";
+import { parseId } from "@/lib/params";
+import { quickReceive, saveResults, addTestToExperiment, removeTest, createScheme, toggleScheme } from "@/actions/experiments";
 
 export default async function ExperimentPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ err?: string; msg?: string }> }) {
   const { err, msg } = await searchParams;
   await requireUser();
-  const id = Number((await params).id);
+  const id = parseId((await params).id);
+  if (!id) notFound();
   const e = await db.experiment.findUnique({ where: { id }, include: { customer: true, schemes: true, tests: { include: { testItem: true }, orderBy: { id: "asc" } } } });
   if (!e) notFound();
   const issues = await db.issue.findMany({ where: { experimentId: e.id }, orderBy: { reportedAt: "desc" } });
@@ -20,7 +25,11 @@ export default async function ExperimentPage({ params, searchParams }: { params:
     ["时间", e.pressTime, "factoryPressTime", e.factoryPressTime],
     ["压力", e.pressure, "factoryPressure", e.factoryPressure],
   ];
+  const tally = (k: string) => e.tests.filter((t) => t.verdict === k).length;
+  const allPass = e.tests.length > 0 && tally("通过") === e.tests.length;
+  const anyFail = tally("不通过") > 0;
   return (
+    <ExportProvider storageKey="experiment" sections={EXPERIMENT_SECTIONS}>
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -29,14 +38,14 @@ export default async function ExperimentPage({ params, searchParams }: { params:
           <div className="sub">执行方：{e.executor} · 实验人：{e.tester ?? "—"} · {fmtDateFull(e.testDate)}</div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <a href={`/api/export/experiment/${e.id}?format=pdf`} className="btn">导出 PDF</a>
-          <a href={`/api/export/experiment/${e.id}?format=docx`} className="btn">导出 Word</a>
+          <ExportButtons base={`/api/export/experiment/${e.id}`} />
           {e.schemes.map((s) => (
             <span key={s.id} className={`badge ${s.active ? "b-grn" : "b-gray"}`}>方案 {s.code}{s.active ? "" : "（已停用）"}
               <form action={toggleScheme.bind(null, s.id)} className="ml-1 inline"><button className="underline">{s.active ? "停用" : "启用"}</button></form>
             </span>
           ))}
-          {e.conclusion === "通过" && !e.schemes.length && <form action={createScheme.bind(null, e.id)}><button className="btn btn-primary">形成确认方案</button></form>}
+          {e.conclusion === "通过" && !e.schemes.length && <form action={createScheme.bind(null, e.id)}><button className="btn">形成确认方案</button></form>}
+          {e.conclusion === "通过" && <form action={quickReceive.bind(null, e.id)}><button className="btn btn-primary">一键接单</button></form>}
         </div>
       </div>
 
@@ -44,7 +53,8 @@ export default async function ExperimentPage({ params, searchParams }: { params:
       {msg && <div className="warn">✓ {msg}</div>}
       <form action={saveResults.bind(null, e.id)} className="space-y-4">
         <div className="grid gap-4 lg:grid-cols-2">
-          <div className="card text-[13px]">
+          <div className="card relative text-[13px]">
+            <ExportCheck k="info" />
             <h3 className="card-title">来料信息</h3>
             <dl className="grid grid-cols-[80px_1fr] gap-y-1.5">
               <dt className="sub">面料</dt><dd>{e.fabric}</dd>
@@ -54,7 +64,8 @@ export default async function ExperimentPage({ params, searchParams }: { params:
               <dt className="sub">照片/报告</dt><dd><a href="#attachments" className="link">见下方附件</a></dd>
             </dl>
           </div>
-          <div className="card">
+          <div className="card relative">
+            <ExportCheck k="process" />
             <h3 className="card-title">工艺参数</h3>
             <div className="grid grid-cols-2 gap-2">
               <div><label className="label">压烫温度</label><input name="temperature" className="input" defaultValue={e.temperature ?? ""} /></div>
@@ -65,8 +76,9 @@ export default async function ExperimentPage({ params, searchParams }: { params:
           </div>
         </div>
 
-        <div className="card overflow-x-auto">
-          <h3 className="card-title">测试结果</h3>
+        <div className="card relative overflow-x-auto 2xl:overflow-visible">
+          <ExportCheck k="tests" />
+          <h3 className="card-title">测试结果 <span className="text-[13px] font-normal text-gray-500">（每个测试项各自的判定；整个实验通过与否在下面"实验总结论"里定）</span></h3>
           <table className="tbl">
             <thead><tr><th>测试项目</th><th>参考标准</th><th>客户要求</th><th>结果</th><th>判定</th><th></th></tr></thead>
             <tbody>
@@ -84,7 +96,24 @@ export default async function ExperimentPage({ params, searchParams }: { params:
           </table>
         </div>
 
-        <div className="card overflow-x-auto">
+        <div className="card relative border-blue-200">
+          <ExportCheck k="conclusion" />
+          <h3 className="card-title">实验总结论 <span className="text-[13px] font-normal text-gray-500">（决定能不能形成确认方案、一键接单）</span></h3>
+          <div className="mb-2 text-[13px]">
+            测试项 {e.tests.length} 项：<span className="text-emerald-700">通过 {tally("通过")}</span> · <span className="text-red-600">不通过 {tally("不通过")}</span> · 待客户判断 {tally("待客户判断")} · 未测 {tally("未测")}
+            {allPass && e.conclusion !== "通过" && <span className="ml-2 text-blue-700">→ 测试项都通过了，可以把总结论定为"通过"</span>}
+            {anyFail && e.conclusion === "通过" && <span className="ml-2 text-amber-700">⚠ 有测试项不通过，但总结论是"通过"，请确认（例如客户同意让步接收，可在备注里写明）</span>}
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <div><label className="label">总结论</label><select name="conclusion" className="input w-36" defaultValue={e.conclusion}>{["进行中", "通过", "不通过"].map((v) => <option key={v}>{v}</option>)}</select></div>
+            <div className="flex-1"><label className="label">备注</label><input name="note" className="input" defaultValue={e.note ?? ""} placeholder="如：客户确认可以接受轻微透胶印" /></div>
+            <button className="btn btn-primary">保存本页修改</button>
+          </div>
+          <p className="sub mt-2">"保存本页修改"会一起保存上面的工艺参数、测试结果和下面的工厂条件对比。</p>
+        </div>
+
+        <div className="card relative overflow-x-auto 2xl:overflow-visible">
+          <ExportCheck k="factory" />
           <h3 className="card-title">工厂实际条件对比（工厂出问题时填写，不一致的标红）</h3>
           <table className="tbl">
             <thead><tr><th>项目</th><th>实验时</th><th>工厂实际</th></tr></thead>
@@ -98,11 +127,7 @@ export default async function ExperimentPage({ params, searchParams }: { params:
           </table>
         </div>
 
-        <div className="card flex flex-wrap items-end gap-3">
-          <div><label className="label">结论</label><select name="conclusion" className="input w-36" defaultValue={e.conclusion}>{["进行中", "通过", "不通过"].map((v) => <option key={v}>{v}</option>)}</select></div>
-          <div className="flex-1"><label className="label">备注</label><input name="note" className="input" defaultValue={e.note ?? ""} /></div>
-          <button className="btn btn-primary">保存</button>
-        </div>
+        <div className="flex justify-end"><button className="btn btn-primary">保存本页修改</button></div>
       </form>
 
       {items.length > 0 && (
@@ -111,14 +136,18 @@ export default async function ExperimentPage({ params, searchParams }: { params:
           <button className="btn">添加测试项</button>
         </form>
       )}
-      <Attachments ownerType="experiment" ownerId={e.id} back={`/experiments/${e.id}`} title="照片 / 测试报告" defaultKind="测试报告" />
+      <div className="relative"><ExportCheck k="orders" /><ExperimentOrdersCard experimentId={e.id} customerId={e.customerId} /></div>
 
-      <div className="card">
+      <div className="relative"><ExportCheck k="attachments" /><Attachments ownerType="experiment" ownerId={e.id} back={`/experiments/${e.id}`} title="照片 / 测试报告" defaultKind="测试报告" /></div>
+
+      <div className="card relative">
+        <ExportCheck k="issues" />
         <h3 className="card-title">用这个实验方案后出过的生产问题（{issues.length}）</h3>
         {issues.length ? (
           <ul className="space-y-1 text-[13px]">{issues.map((x) => <li key={x.id}><a href={`/issues/${x.id}`} className="link">{x.no} {x.title}</a> <span className={`badge ${issueColor[x.status]}`}>{x.status}</span></li>)}</ul>
         ) : <div className="sub">没有。</div>}
       </div>
     </div>
+    </ExportProvider>
   );
 }

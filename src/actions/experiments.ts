@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { dayKey, parseDay } from "@/lib/dates";
-import { pad } from "@/lib/codes";
+import { OUR_COMPANY } from "@/lib/company";
+import { nextCode, parseTailSeq } from "@/lib/seq";
+import { withLock } from "@/lib/mutex";
 
 const s = (f: FormData, k: string) => {
   const v = String(f.get(k) ?? "").trim();
@@ -21,18 +23,27 @@ export async function createExperiment(f: FormData) {
   const fabric = s(f, "fabric");
   const modelCode = s(f, "modelCode");
   if (!customerId || !fabric || !modelCode) throw new Error("请填写客户、面料和胶条型号");
-  const k = "EX-" + dayKey(new Date()).slice(2).replace(/-/g, "");
-  const count = await db.experiment.count({ where: { no: { startsWith: k } } });
+  const k = `EX-${dayKey(new Date()).slice(2).replace(/-/g, "")}-`;
+  const no = await nextCode(k, 2, async (t) => {
+    const last = await t.experiment.findFirst({ where: { no: { startsWith: k } }, orderBy: { no: "desc" }, select: { no: true } });
+    return parseTailSeq(last?.no, k);
+  });
   const testIds = f.getAll("tests").map(Number);
   const e = await db.experiment.create({
     data: {
-      no: `${k}-${pad(count + 1)}`, customerId, fabric, modelCode: modelCode.toUpperCase(),
+      no, customerId, fabric, modelCode: modelCode.toUpperCase(),
       styleNo: s(f, "styleNo"), requirement: s(f, "requirement"), thickness: n(f, "thickness"), width: n(f, "width"), color: s(f, "color"),
       temperature: s(f, "temperature"), pressTime: s(f, "pressTime"), pressure: s(f, "pressure"), equipment: s(f, "equipment"),
-      executor: s(f, "executor") ?? "我们", tester: s(f, "tester"), testDate: parseDay(s(f, "testDate") ?? dayKey(new Date())), note: s(f, "note"),
+      executor: s(f, "executor") ?? OUR_COMPANY, tester: s(f, "tester"), testDate: parseDay(s(f, "testDate") ?? dayKey(new Date())), note: s(f, "note"),
       tests: { create: testIds.map((testItemId) => ({ testItemId, requirement: s(f, `req_${testItemId}`) })) },
     },
   });
+  const orderId = Number(f.get("orderId")) || null;
+  if (orderId) {
+    const u = await requireUser();
+    await db.orderExperiment.create({ data: { orderId, experimentId: e.id, note: "为这张订单做的实验", userId: u.id } });
+    await db.followUp.create({ data: { orderId, userId: u.id, content: `新建实验 ${e.no} 并关联`, isSystem: true } });
+  }
   redirect(`/experiments/${e.id}`);
 }
 
@@ -73,10 +84,13 @@ export async function createScheme(id: number) {
   await requireUser();
   const e = await db.experiment.findUniqueOrThrow({ where: { id } });
   if (e.conclusion !== "通过") throw new Error("实验通过后才能形成方案");
-  const count = await db.scheme.count();
+  const code = await nextCode("FA-", 3, async (t) => {
+    const last = await t.scheme.findFirst({ where: { code: { startsWith: "FA-" } }, orderBy: { code: "desc" }, select: { code: true } });
+    return parseTailSeq(last?.code, "FA-");
+  });
   await db.scheme.create({
     data: {
-      code: `FA-${pad(count + 1, 3)}`, customerId: e.customerId, experimentId: e.id, fabric: e.fabric, modelCode: e.modelCode,
+      code, customerId: e.customerId, experimentId: e.id, fabric: e.fabric, modelCode: e.modelCode,
       thickness: e.thickness, width: e.width, color: e.color, params: [e.temperature, e.pressTime, e.pressure].filter(Boolean).join(" / "),
     },
   });
@@ -89,4 +103,53 @@ export async function toggleScheme(schemeId: number) {
   await db.scheme.update({ where: { id: schemeId }, data: { active: !sc.active } });
   if (sc.experimentId) revalidatePath(`/experiments/${sc.experimentId}`);
   revalidatePath(`/customers/${sc.customerId}`);
+}
+
+/**
+ * 一键接单：实验通过后，直接生成一条"已接单"的订单（还没有明细），并和实验关联。
+ * 没有确认方案的先自动形成方案，这样制单时可以一键带出型号。
+ */
+export async function quickReceive(id: number) {
+  const u = await requireUser();
+  const e = await db.experiment.findUniqueOrThrow({ where: { id }, include: { customer: true, schemes: { where: { active: true } } } });
+  if (e.conclusion !== "通过") redirect(`/experiments/${id}?err=${encodeURIComponent("实验通过后才能一键接单")}`);
+  let scheme = e.schemes[0];
+  if (!scheme) {
+    const code = await nextCode("FA-", 3, async (t) => {
+      const last = await t.scheme.findFirst({ where: { code: { startsWith: "FA-" } }, orderBy: { code: "desc" }, select: { code: true } });
+      return parseTailSeq(last?.code, "FA-");
+    });
+    scheme = await db.scheme.create({
+      data: { code, customerId: e.customerId, experimentId: e.id, fabric: e.fabric, modelCode: e.modelCode, thickness: e.thickness, width: e.width, color: e.color, params: [e.temperature, e.pressTime, e.pressure].filter(Boolean).join(" / ") },
+    });
+  }
+  const k = `SO-${dayKey(new Date()).slice(2).replace(/-/g, "")}-`;
+  const spec = e.width ? `${e.thickness ?? ""}×${e.width}mm` : e.thickness ? `${e.thickness}mm` : "";
+  const factory = await db.customerFactory.findFirst({ where: { customerId: e.customerId } });
+  const o = await withLock("seq:SO", () =>
+    db.$transaction(async (tx) => {
+      const no = await nextCode(
+        k,
+        2,
+        async (t) => {
+          const last = await t.order.findFirst({ where: { no: { startsWith: k } }, orderBy: { no: "desc" }, select: { no: true } });
+          return parseTailSeq(last?.no, k);
+        },
+        tx,
+      );
+      const created = await tx.order.create({
+        data: {
+          no, customerId: e.customerId, factoryId: factory?.factoryId ?? null, styleNo: e.styleNo, status: "已接单",
+          salesId: e.customer.salesId ?? u.id, followerId: u.id, settlement: e.customer.settlement, taxIncluded: e.customer.taxIncluded,
+          dueDate: parseDay(dayKey(new Date(Date.now() + 7 * 86400000))),
+          note: `一键接单：来自实验 ${e.no}（方案 ${scheme.code}）· ${e.modelCode} ${spec} ${e.color ?? ""}。交期先按 7 天后，制单时请和客户确认`,
+        },
+      });
+      await tx.orderExperiment.create({ data: { orderId: created.id, experimentId: e.id, note: "一键接单", userId: u.id } });
+      await tx.followUp.create({ data: { orderId: created.id, userId: u.id, content: `登记接单（实验 ${e.no} 一键接单）`, isSystem: true } });
+      return created;
+    }),
+  );
+  revalidatePath("/");
+  redirect(`/orders/${o.id}?msg=${encodeURIComponent(`已从实验 ${e.no} 生成接单记录。请在 4 小时内制单：制单时可在"快速添加"里一键带出方案 ${scheme.code}`)}`);
 }

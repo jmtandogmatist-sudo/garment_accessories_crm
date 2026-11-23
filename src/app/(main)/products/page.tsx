@@ -10,9 +10,9 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   const series = await db.productSeries.findMany({
     where: {
       ...(showAll ? {} : { active: true }),
-      ...(q ? { OR: [{ name: { contains: q } }, { modelRange: { contains: q } }, { category: { contains: q } }, { models: { some: { code: { contains: q.toUpperCase() } } } }] } : {}),
+      ...(q ? { OR: [{ name: { contains: q } }, { modelRange: { contains: q } }, { category: { contains: q } }] } : {}),
     },
-    include: { supplier: true, _count: { select: { models: true, prices: true } } },
+    include: { supplier: true, _count: { select: { prices: true } } },
     orderBy: [{ supplierId: "asc" }, { id: "asc" }],
   });
   const inactive = await db.productSeries.count({ where: { active: false } });
@@ -45,13 +45,13 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
         <div key={sup} className="card mb-4 overflow-x-auto">
           <h3 className="card-title">{sup}</h3>
           <table className="tbl">
-            <thead><tr><th>系列</th><th>分类</th><th>型号</th><th>计价</th><th>规格价格</th><th>最小计价宽度</th><th>每盘</th>{u.canSeeCost && <th>默认系数</th>}</tr></thead>
+            <thead><tr><th>系列</th><th>分类</th><th>报价单上的型号写法</th><th>计价</th><th>规格价格</th><th>最小计价宽度</th><th>每盘</th>{u.canSeeCost && <th>默认系数</th>}</tr></thead>
             <tbody>
               {list.map((s) => (
                 <tr key={s.id} className={s.active ? "" : "text-gray-400"}>
                   <td><Link href={`/products/${s.id}`} className="link">{s.name}</Link>{!s.active && <span className="badge b-gray ml-1">已停用</span>}</td>
                   <td className="sub">{s.category}</td>
-                  <td>{s.modelRange}<span className="sub"> （{s._count.models} 个）</span></td>
+                  <td>{s.modelRange ?? "—"}</td>
                   <td>元/{s.pricingUnit}</td>
                   <td>{s._count.prices ? `${s._count.prices} 条` : <span className="text-amber-700">还没有价格</span>}</td>
                   <td>{s.minWidth ? `${s.minWidth}mm` : "—"}</td>

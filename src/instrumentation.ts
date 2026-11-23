@@ -22,3 +22,14 @@ export async function register() {
   g.__reminderTimer = setInterval(tick, 60 * 1000);
   setTimeout(tick, 15 * 1000);
 }
+
+export const onRequestError: import("next").Instrumentation.onRequestError = (error, request, context) => {
+  console.error(JSON.stringify({
+    event: "request_error",
+    reference: typeof error === "object" && error !== null && "digest" in error ? error.digest : undefined,
+    method: request.method,
+    route: context.routePath,
+    type: context.routeType,
+    timestamp: new Date().toISOString(),
+  }));
+};

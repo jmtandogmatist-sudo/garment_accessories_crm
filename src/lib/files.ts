@@ -5,7 +5,7 @@ import crypto from "crypto";
 import { db } from "./db";
 
 /** 附件存放目录：默认 system/uploads，可用 UPLOAD_DIR 环境变量改 */
-export const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads");
+export const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || "uploads");
 export const MAX_SIZE = 20 * 1024 * 1024; // 单个文件 20MB
 export const OWNER_TYPES = ["experiment", "order", "issue"] as const;
 export type OwnerType = (typeof OWNER_TYPES)[number];
@@ -24,23 +24,64 @@ export async function ownerExists(type: string, id: number) {
   return false;
 }
 
+/**
+ * 对象存储抽象接口：默认本地磁盘实现，后续接入阿里云 OSS / S3 时只需实现该接口并通过 STORAGE_DRIVER 切换。
+ */
+export interface StorageAdapter {
+  readonly driver: string;
+  put(key: string, data: Buffer, mime?: string): Promise<void>;
+  get(key: string): Promise<Buffer>;
+  remove(key: string): Promise<void>;
+}
+
+class LocalStorageAdapter implements StorageAdapter {
+  readonly driver = "local";
+
+  resolve(key: string) {
+    const full = path.resolve(UPLOAD_DIR, key);
+    if (!full.startsWith(UPLOAD_DIR + path.sep)) throw new Error("bad key");
+    return full;
+  }
+
+  async put(key: string, data: Buffer) {
+    const full = this.resolve(key);
+    await fs.mkdir(path.dirname(full), { recursive: true });
+    await fs.writeFile(full, data);
+  }
+
+  async get(key: string) {
+    return fs.readFile(this.resolve(key));
+  }
+
+  async remove(key: string) {
+    await fs.rm(this.resolve(key), { force: true });
+  }
+}
+
+const localAdapter = new LocalStorageAdapter();
+
+export function getStorage(): StorageAdapter {
+  // 未来可扩展：if (process.env.STORAGE_DRIVER === "oss") return ossAdapter;
+  return localAdapter;
+}
+
 export async function saveFile(file: File) {
   const ext = path.extname(file.name).toLowerCase();
   const key = `${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}${ext}`;
-  const full = path.join(UPLOAD_DIR, key);
-  await fs.mkdir(path.dirname(full), { recursive: true });
-  await fs.writeFile(full, Buffer.from(await file.arrayBuffer()));
+  await getStorage().put(key, Buffer.from(await file.arrayBuffer()), file.type);
   return key;
 }
 
 export function filePath(key: string) {
-  const full = path.join(UPLOAD_DIR, key);
-  if (!full.startsWith(path.resolve(UPLOAD_DIR))) throw new Error("bad key");
-  return full;
+  return localAdapter.resolve(key);
+}
+
+export async function readFileBytes(key: string) {
+  return getStorage().get(key);
 }
 
 export async function removeFile(key: string) {
-  await fs.rm(filePath(key), { force: true });
+  await getStorage().remove(key);
 }
 
 export const isImage = (mime: string) => mime.startsWith("image/");

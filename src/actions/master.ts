@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import bcrypt from "bcryptjs";
 import { db } from "@/lib/db";
 import { requireUser, requireCost, requireAdmin } from "@/lib/auth";
+import { recordAudit } from "@/lib/audit";
 
 const s = (f: FormData, k: string) => {
   const v = String(f.get(k) ?? "").trim();
@@ -15,15 +16,6 @@ const n = (f: FormData, k: string) => {
 };
 
 // ---------- 产品与价格 ----------
-export async function updateModel(id: number, f: FormData) {
-  await requireUser();
-  const m = await db.productModel.update({
-    where: { id },
-    data: { fabric: s(f, "fabric"), color: s(f, "color"), temperature: s(f, "temperature"), performance: s(f, "performance"), note: s(f, "note") },
-  });
-  revalidatePath(`/products/${m.seriesId}`);
-}
-
 export async function updatePrice(id: number, f: FormData) {
   const u = await requireCost();
   const old = await db.priceEntry.findUniqueOrThrow({ where: { id } });
@@ -35,6 +27,7 @@ export async function updatePrice(id: number, f: FormData) {
     db.priceEntry.update({ where: { id }, data: { priceTax, priceNoTax } }),
     db.priceChange.create({ data: { priceEntryId: id, oldPriceTax: old.priceTax, newPriceTax: priceTax, oldPriceNoTax: old.priceNoTax, newPriceNoTax: priceNoTax, userId: u.id } }),
   ]);
+  await recordAudit({ user: u, action: "price.update", entityType: "product", entityId: old.seriesId, summary: `调价：含税 ${old.priceTax} → ${priceTax}，不含税 ${old.priceNoTax ?? "—"} → ${priceNoTax ?? "—"}` });
   revalidatePath(`/products/${old.seriesId}`);
 }
 
@@ -152,20 +145,24 @@ export async function toggleTestItem(id: number) {
 
 // ---------- 账号 ----------
 export async function createUser(f: FormData) {
-  await requireAdmin();
+  const me = await requireAdmin();
   const name = s(f, "name");
   const phone = s(f, "phone");
   const password = s(f, "password");
   const roles = f.getAll("roles").map(String).join(",");
   if (!name || !phone || !password || !roles) throw new Error("请填写姓名、手机号、初始密码，并至少选一个角色");
-  await db.user.create({ data: { name, phone, roles, passwordHash: await bcrypt.hash(password, 10), mustChangePassword: true } });
+  const created = await db.user.create({ data: { name, phone, roles, passwordHash: await bcrypt.hash(password, 10), mustChangePassword: true } });
+  await recordAudit({ user: me, action: "user.create", entityType: "user", entityId: created.id, summary: `新建账号 ${name}（${phone}），角色：${roles}` });
   revalidatePath("/users");
 }
 
 export async function updateUserRoles(id: number, f: FormData) {
-  await requireAdmin();
+  const me = await requireAdmin();
   const roles = f.getAll("roles").map(String).join(",");
-  if (roles) await db.user.update({ where: { id }, data: { roles } });
+  if (roles) {
+    const target = await db.user.update({ where: { id }, data: { roles } });
+    await recordAudit({ user: me, action: "user.updateRoles", entityType: "user", entityId: id, summary: `修改 ${target.name} 角色为：${roles}` });
+  }
   revalidatePath("/users");
 }
 
@@ -174,5 +171,39 @@ export async function toggleUser(id: number) {
   if (me.id === id) return;
   const u = await db.user.findUniqueOrThrow({ where: { id } });
   await db.user.update({ where: { id }, data: { active: !u.active } });
+  await recordAudit({ user: me, action: u.active ? "user.disable" : "user.enable", entityType: "user", entityId: id, summary: `${u.active ? "停用" : "启用"}账号 ${u.name}` });
   revalidatePath("/users");
+}
+
+// ---------- 删除 / 编辑（客户、工厂） ----------
+/** 删除客户：有业务记录的不能删，避免订单、对账对不上 */
+export async function deleteCustomer(id: number) {
+  await requireUser();
+  const [orders, experiments, issues, statements, payments, schemes] = await Promise.all([
+    db.order.count({ where: { customerId: id } }), db.experiment.count({ where: { customerId: id } }), db.issue.count({ where: { customerId: id } }),
+    db.statement.count({ where: { customerId: id } }), db.payment.count({ where: { customerId: id } }), db.scheme.count({ where: { customerId: id } }),
+  ]);
+  const used = [[orders, "订单"], [experiments, "实验"], [schemes, "方案"], [issues, "生产问题"], [statements, "对账单"], [payments, "收款"]].filter(([c]) => c).map(([c, l]) => `${c} 条${l}`);
+  if (used.length) redirect(`/customers/${id}?err=${encodeURIComponent(`这个客户已有 ${used.join("、")}，不能删除（删了历史记录会对不上）。如果不再合作，可以在备注里注明`)}`);
+  await db.customer.delete({ where: { id } });
+  revalidatePath("/customers");
+  redirect(`/customers?msg=${encodeURIComponent("客户已删除")}`);
+}
+
+export async function updateFactory(id: number, back: string, f: FormData) {
+  await requireUser();
+  const name = s(f, "name");
+  if (!name) redirect(`${back}?err=${encodeURIComponent("工厂名称不能为空")}`);
+  await db.factory.update({ where: { id }, data: { name: name!, address: s(f, "address"), contact: s(f, "contact"), phone: s(f, "phone") } });
+  revalidatePath(back);
+  redirect(`${back}?msg=${encodeURIComponent(`已保存工厂：${name}`)}`);
+}
+
+export async function deleteFactory(id: number, back: string) {
+  await requireUser();
+  const [orders, issues] = await Promise.all([db.order.count({ where: { factoryId: id } }), db.issue.count({ where: { factoryId: id } })]);
+  if (orders || issues) redirect(`${back}?err=${encodeURIComponent(`这个工厂已用在 ${orders} 张订单${issues ? `、${issues} 个生产问题` : ""}里，不能删除`)}`);
+  await db.factory.delete({ where: { id } });
+  revalidatePath(back);
+  redirect(`${back}?msg=${encodeURIComponent("工厂已删除")}`);
 }

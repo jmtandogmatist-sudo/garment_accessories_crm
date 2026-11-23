@@ -7,12 +7,14 @@ import { spec } from "@/lib/orders";
 import { CAUSES, PROBLEM_TYPES, RESPONSIBLE, SEVERITIES, OPEN_ISSUE, issueColor, severityColor, differs } from "@/lib/issues";
 import { updateIssue, setIssueStatus, addIssueLog } from "@/actions/issues";
 import Attachments from "@/components/Attachments";
+import { parseId } from "@/lib/params";
 
 const FLOW = ["待处理", "处理中", "待验证", "已解决"];
 
 export default async function IssuePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ err?: string; msg?: string }> }) {
   await requireUser();
-  const id = Number((await params).id);
+  const id = parseId((await params).id);
+  if (!id) notFound();
   const { err, msg } = await searchParams;
   const i = await db.issue.findUnique({ where: { id }, include: { logs: { orderBy: { createdAt: "desc" } } } });
   if (!i) notFound();
@@ -164,7 +166,7 @@ export default async function IssuePage({ params, searchParams }: { params: Prom
             <div className="flex flex-wrap gap-2">
               {order && <Link href={`/orders/new?parent=${order.id}&kind=补货`} className="btn">+ 补货单</Link>}
               {order && <Link href={`/orders/new?parent=${order.id}&kind=退换货`} className="btn">+ 退换货单</Link>}
-              <Link href={`/experiments/new?customer=${i.customerId}`} className="btn">+ 新建复测实验</Link>
+              <Link href={i.orderId ? `/experiments/new?order=${i.orderId}` : `/experiments/new?customer=${i.customerId}`} className="btn">+ 新建复测实验</Link>
             </div>
             <p className="sub mt-2">需要补货、退换货或重新做实验时，从这里直接建单，会自动关联原订单 / 客户。</p>
           </div>

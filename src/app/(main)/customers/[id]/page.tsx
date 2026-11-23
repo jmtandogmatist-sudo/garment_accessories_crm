@@ -4,12 +4,16 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { fmtDate } from "@/lib/dates";
 import { statusColor, fmtNum } from "@/lib/orders";
-import { updateCustomer, addContact, deleteContact, addFactory, unlinkFactory, setCustomerMarkup, deleteCustomerMarkup } from "@/actions/master";
+import { updateCustomer, addContact, deleteContact, addFactory, unlinkFactory, setCustomerMarkup, deleteCustomerMarkup, deleteCustomer, updateFactory } from "@/actions/master";
+import ConfirmButton from "@/components/ConfirmButton";
 import { toggleScheme } from "@/actions/experiments";
+import { parseId } from "@/lib/params";
 
-export default async function CustomerPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ msg?: string; err?: string }> }) {
+  const sp = await searchParams;
   const u = await requireUser();
-  const id = Number((await params).id);
+  const id = parseId((await params).id);
+  if (!id) notFound();
   const c = await db.customer.findUnique({
     where: { id },
     include: {
@@ -28,8 +32,11 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div><div className="sub"><Link href="/customers" className="link">客户</Link> / {c.name}</div><h1 className="text-xl font-semibold">{c.name}</h1></div>
-        <div className="flex gap-2"><Link href={`/orders/new?customer=${c.id}`} className="btn btn-primary">+ 给他下单</Link><Link href={`/experiments/new?customer=${c.id}`} className="btn">+ 新建实验</Link></div>
+        <div className="flex gap-2"><Link href={`/orders/new?customer=${c.id}`} className="btn btn-primary">+ 给他下单</Link><Link href={`/experiments/new?customer=${c.id}`} className="btn">+ 新建实验</Link>
+          <form action={deleteCustomer.bind(null, c.id)}><ConfirmButton className="btn btn-danger" message={`确定删除客户"${c.name}"？联系人、收货工厂关联、专属系数会一起删除。`}>删除客户</ConfirmButton></form></div>
       </div>
+      {sp.msg && <div className="warn">✓ {sp.msg}</div>}
+      {sp.err && <div className="err">⚠ {sp.err}</div>}
       <div className="grid gap-4 lg:grid-cols-2">
         <form action={updateCustomer.bind(null, c.id)} className="card grid grid-cols-2 gap-2">
           <h3 className="card-title col-span-2">基本信息</h3>
@@ -53,10 +60,18 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
           </div>
           <div className="card">
             <h3 className="card-title">收货工厂</h3>
-            <ul className="mb-2 space-y-1 text-[13px]">{c.factories.map(({ factory: f }) => (
-              <li key={f.id} className="flex items-center justify-between">{f.name} · {f.address ?? "—"} · {f.contact ?? ""} {f.phone ?? ""}
-                <form action={unlinkFactory.bind(null, c.id, f.id)}><button className="text-xs text-red-500">移除</button></form></li>
-            ))}</ul>
+            <div className="mb-3 space-y-2">{c.factories.map(({ factory: f }) => (
+              <div key={f.id} className="flex items-center gap-2">
+                <form action={updateFactory.bind(null, f.id, `/customers/${c.id}`)} className="grid flex-1 grid-cols-2 gap-1.5 md:grid-cols-[1.2fr_1.8fr_0.8fr_1fr_auto]">
+                  <input name="name" className="input" defaultValue={f.name} />
+                  <input name="address" className="input" defaultValue={f.address ?? ""} placeholder="地址" />
+                  <input name="contact" className="input" defaultValue={f.contact ?? ""} placeholder="联系人" />
+                  <input name="phone" className="input" defaultValue={f.phone ?? ""} placeholder="电话" />
+                  <button className="btn btn-sm">保存</button>
+                </form>
+                <form action={unlinkFactory.bind(null, c.id, f.id)}><button className="text-xs text-red-500" title="只解除和这个客户的关联，工厂资料保留">移除</button></form>
+              </div>
+            ))}</div>
             <form action={addFactory.bind(null, c.id)} className="space-y-2">
               <div className="flex gap-2"><select name="factoryId" className="input"><option value="">选择已有工厂…</option>{allFactories.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select><button className="btn">关联</button></div>
               <div className="grid grid-cols-4 gap-2"><input name="name" className="input" placeholder="或新建：工厂名" /><input name="address" className="input" placeholder="地址" /><input name="contact" className="input" placeholder="联系人" /><input name="phone" className="input" placeholder="电话" /></div>

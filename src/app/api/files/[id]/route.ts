@@ -1,16 +1,18 @@
-import fs from "fs/promises";
 import { getUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { filePath } from "@/lib/files";
+import { readFileBytes } from "@/lib/files";
+import { parseId } from "@/lib/params";
 
 /** 查看 / 下载附件（需要登录） */
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!(await getUser())) return new Response("请先登录", { status: 401 });
-  const a = await db.attachment.findUnique({ where: { id: Number((await params).id) } });
+  const id = parseId((await params).id);
+  if (!id) return new Response("文件不存在", { status: 404 });
+  const a = await db.attachment.findUnique({ where: { id } });
   if (!a) return new Response("文件不存在", { status: 404 });
   let buf: Buffer;
   try {
-    buf = await fs.readFile(filePath(a.storeKey));
+    buf = await readFileBytes(a.storeKey);
   } catch {
     return new Response("文件已丢失", { status: 404 });
   }

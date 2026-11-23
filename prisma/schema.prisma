@@ -1,10 +1,11 @@
-// 原型阶段使用 SQLite；正式部署时把 provider 改为 postgresql 即可
+// PostgreSQL is used in development, testing and production.
+
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -109,24 +110,9 @@ model ProductSeries {
   notes         String?
   active        Boolean  @default(true) // 停用后录单时不再出现
 
-  models     ProductModel[]
   prices     PriceEntry[]
   fullWidths FullWidthPrice[]
   markups    CustomerMarkup[]
-}
-
-model ProductModel {
-  id          Int           @id @default(autoincrement())
-  seriesId    Int
-  series      ProductSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
-  code        String
-  fabric      String? // 适用面料
-  color       String?
-  temperature String? // 压烫温度 / 熔点
-  performance String? // 耐水洗、耐水压等
-  note        String?
-
-  @@index([code])
 }
 
 model PriceEntry {
@@ -202,7 +188,7 @@ model Experiment {
   pressTime   String?
   pressure    String?
   equipment   String?
-  executor    String    @default("我们") // 我们 / 供应商
+  executor    String    @default("北京衣凡达服装贸易有限公司") // 本公司 / 供应商 / 第三方检测
   tester      String?
   testDate    DateTime  @default(now())
   conclusion  String    @default("进行中") // 进行中 / 通过 / 不通过
@@ -292,10 +278,19 @@ model Order {
   refundNote        String?
   createdAt   DateTime  @default(now())
 
-  items     OrderItem[]
-  purchases PurchaseOrder[]
-  shipments Shipment[]
-  followUps FollowUp[]
+  items        OrderItem[]
+  purchases    PurchaseOrder[]
+  shipments    Shipment[]
+  followUps    FollowUp[]
+  reservations StockReservation[]
+
+  @@index([status, dueDate])
+  @@index([customerId])
+  @@index([styleNo])
+  @@index([poNo])
+  @@index([followerId])
+  @@index([salesId])
+  @@index([createdAt])
 }
 
 model OrderItem {
@@ -324,6 +319,10 @@ model OrderItem {
 
   shipmentItems ShipmentItem[]
   purchaseItems PurchaseItem[]
+  reservations  StockReservation[]
+
+  @@index([orderId])
+  @@index([modelCode])
 }
 
 model PurchaseOrder {
@@ -513,6 +512,7 @@ model Statement {
 
   @@index([customerId])
   @@index([supplierId])
+  @@index([status, partyType])
 }
 
 model StatementLine {
@@ -567,4 +567,176 @@ model Payment {
   note        String?
   userId      Int?
   createdAt   DateTime   @default(now())
+}
+
+// ========== 实验 ↔ 订单 关联 ==========
+// 除了"订单型号来自实验方案"的自动关联外，还可以手工关联（如：为某张订单做的大货复测）
+model OrderExperiment {
+  orderId      Int
+  experimentId Int
+  note         String?
+  userId       Int?
+  createdAt    DateTime @default(now())
+
+  @@id([orderId, experimentId])
+  @@index([experimentId])
+}
+
+// ========== 库存 ==========
+model Warehouse {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique
+  address   String?
+  isDefault Boolean  @default(false)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+}
+
+// 出入库流水：库存现量 = 流水汇总。数量统一存基本单位（胶条按米，整幅按平方米）
+model StockMove {
+  id             Int       @id @default(autoincrement())
+  voucherNo      String // 出入库单号，同一次操作的多行共用
+  type           String // 期初入库 / 采购入库 / 退货入库 / 其他入库 / 盘盈 / 调拨入 / 销售出库 / 退供应商 / 报废 / 样品领用 / 其他出库 / 盘亏 / 调拨出
+  direction      String // in / out
+  date           DateTime
+  warehouseId    Int
+  modelCode      String
+  productName    String?
+  thickness      Float?
+  width          Float?
+  color          String?
+  unit           String // 米 / 平方米
+  qty            Float // 正数，方向看 direction
+  batchNo        String    @default("") // 批次号（采购单号、供应商批号等）
+  expiryDate     DateTime? // 保质期
+  unitCost       Float? // 入库成本（元 / 米或元 / ㎡）
+  orderId        Int?
+  orderNo        String?
+  purchaseItemId Int?
+  shipmentId     Int?
+  supplierId     Int?
+  customerId     Int?
+  note           String?
+  userId         Int?
+  createdAt      DateTime  @default(now())
+
+  @@index([modelCode])
+  @@index([warehouseId])
+  @@index([shipmentId])
+  @@index([orderId])
+  @@index([date, id])
+  @@index([voucherNo])
+}
+
+// 库存预留：订单点击"用库存备货"时锁定可用库存，发货核销，变更/取消释放
+model StockReservation {
+  id          Int       @id @default(autoincrement())
+  orderId     Int
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderItemId Int
+  orderItem   OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  modelCode   String
+  thickness   Float?
+  width       Float?
+  color       String?
+  unit        String
+  qty         Float // 剩余预留量（库存基本单位）
+  createdAt   DateTime  @default(now())
+
+  @@index([orderId])
+  @@index([orderItemId])
+  @@index([modelCode])
+}
+
+// 业务单号原子序列（替代 count() + 1，防止并发与删单撞号）
+model CodeSequence {
+  prefix String @id
+  value  Int    @default(0)
+}
+
+// 安全库存：低于这个数量就提醒补货
+model SafetyStock {
+  id        Int    @id @default(autoincrement())
+  modelCode String
+  thickness Float  @default(0)
+  width     Float  @default(0)
+  color     String @default("")
+  unit      String @default("米")
+  minQty    Float
+
+  @@unique([modelCode, thickness, width, color, unit])
+}
+
+// ========== 官网线索 ==========
+// 公开官网提交的选型、样品、报价、测试或生产问题需求。
+// 第一版只收集必要信息；后续可转客户、实验、问题或订单。
+model Inquiry {
+  id            Int       @id @default(autoincrement())
+  no            String    @unique
+  type          String
+  company       String
+  contact       String
+  phone         String
+  email         String?
+  fabric        String?
+  useCase       String?
+  requirements  String
+  existingModel String?
+  processInfo   String?
+  sourcePage    String    @default("/website")
+  productName   String? // 咨询时的公开产品名称
+  status        String    @default("新线索")
+  ownerId       Int? // 跟进负责人
+  ownerNote     String?
+  nextFollowUpAt DateTime?
+  // 线索转化关联（转客户 / 实验 / 生产问题 / 订单后回写）
+  customerId    Int?
+  experimentId  Int?
+  issueId       Int?
+  orderId       Int?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status])
+  @@index([ownerId])
+  @@index([createdAt])
+}
+
+// ========== 操作审计日志 ==========
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  userId     Int?
+  userName   String?
+  action     String // 如 order.cancel / order.change / price.update / stock.void / finance.void / user.resetPassword / inquiry.convert
+  entityType String // order / purchase / statement / payment / stock / product / user / inquiry
+  entityId   Int?
+  summary    String
+  detail     String? // 可选 JSON 快照
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+// ========== 官网公开发布内容副本（公私域隔离） ==========
+// 内部产品系列或已解决生产问题经过脱敏与人工复核后生成公开副本，官网仅消费 status = "已发布" 的记录
+model PublishedContent {
+  id          Int       @id @default(autoincrement())
+  kind        String // product / case / knowledge
+  slug        String    @unique
+  title       String
+  tag         String?
+  summary     String
+  body        String
+  sourceType  String? // productSeries / issue / manual
+  sourceId    Int?
+  status      String    @default("草稿") // 草稿 / 已发布 / 已下架
+  publishedBy String?
+  publishedAt DateTime?
+  sort        Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([kind, status, sort])
 }

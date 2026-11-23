@@ -1,7 +1,10 @@
-// 确认单 / 送货单 / 采购单上显示的公司信息（示例数据，后续在这里修改或做成设置页）
+// 确认单 / 送货单 / 采购单上显示的公司信息。地址和联系方式发布前需核准。
+// 实验"执行方"里代表我们自己公司的名称
+export const OUR_COMPANY = "北京衣凡达服装贸易有限公司";
+
 export const COMPANY = {
-  name: "某某辅料科技有限公司",
-  address: "广东省东莞市某某路 88 号",
-  phone: "0769-8888 0000",
+  name: OUR_COMPANY,
+  address: "北京市朝阳区xxxx",
+  phone: "待补充",
   logoText: "LOGO",
 };

@@ -6,7 +6,15 @@ import { MAX_SIZE, OWNER_TYPES, isAllowed, ownerExists, saveFile } from "@/lib/f
 export async function POST(req: Request) {
   const u = await getUser();
   if (!u) return new Response("请先登录", { status: 401 });
-  const f = await req.formData();
+  let f: FormData;
+  try {
+    f = await req.formData();
+  } catch {
+    // 一次上传的总大小超过服务器上限时，表单读不出来：回到来源页给出提示，而不是系统错误页
+    const ref = req.headers.get("referer");
+    const backTo = ref ? new URL(ref).pathname : "/";
+    return new Response(null, { status: 303, headers: { Location: `${backTo}?err=${encodeURIComponent("上传失败：一次上传的文件总大小不能超过 25MB，单个文件不能超过 20MB")}` } });
+  }
   const rawBack = String(f.get("back") || "/");
   const back = rawBack.startsWith("/") && !rawBack.startsWith("//") ? rawBack.split("?")[0] : "/";
   const go = (q: string) => new Response(null, { status: 303, headers: { Location: `${back}?${q}` } });

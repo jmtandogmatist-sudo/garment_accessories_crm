@@ -1,34 +1,134 @@
 @import "tailwindcss";
 
+:root {
+  --brand-navy: #12304A;
+  --brand-navy-deep: #0B1E30;
+  --brand-teal: #00A6A6;
+  --brand-teal-soft: #E6F6F6;
+  --brand-ice: #EEF4F7;
+  --brand-ink: #0F172A;
+  --brand-muted: #64748B;
+  --surface: #FFFFFF;
+  --canvas: #F8FAFC;
+  --border-subtle: #E2E8F0;
+  --risk-heat: #F26A3D;
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
 body {
-  background: #f5f6f8;
-  color: #1f2329;
-  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+  background: var(--canvas);
+  color: var(--brand-ink);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
   font-size: 14px;
+  line-height: 1.5;
+}
+
+/* 硅谷 B2B 标志性细节：全站数字等宽对齐 */
+.tabular-nums,
+.tbl td,
+.tbl th {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes modalIn {
+  from { opacity: 0; transform: scale(0.98) translateY(-6px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
 @layer components {
-  .card { @apply rounded-xl border border-gray-200 bg-white p-4; }
-  .card-title { @apply mb-3 text-[15px] font-semibold; }
-  .btn { @apply inline-flex cursor-pointer items-center justify-center gap-1 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-[13px] whitespace-nowrap hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40; }
-  .btn-primary { @apply border-blue-600 bg-blue-600 text-white hover:bg-blue-700; }
-  .btn-danger { @apply border-red-300 text-red-600 hover:bg-red-50; }
-  .btn-sm { @apply px-2 py-1 text-xs; }
-  .input { @apply w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-[14px] outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100; }
-  .label { @apply mb-1 block text-xs text-gray-500; }
-  .sub { @apply text-xs text-gray-500; }
-  .tbl { @apply w-full border-collapse text-[13px]; }
-  .tbl th { @apply border-b border-gray-200 bg-gray-50 px-2 py-2 text-left font-normal whitespace-nowrap text-gray-500; }
-  .tbl td { @apply border-b border-gray-100 px-2 py-2 align-top; }
-  .badge { @apply inline-block rounded-full px-2 py-0.5 text-xs whitespace-nowrap; }
-  .b-red { @apply bg-red-50 text-red-600; }
-  .b-yel { @apply bg-amber-50 text-amber-700; }
-  .b-grn { @apply bg-emerald-50 text-emerald-700; }
-  .b-blue { @apply bg-blue-50 text-blue-700; }
-  .b-gray { @apply bg-gray-100 text-gray-600; }
-  .warn { @apply rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800; }
-  .err { @apply rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700; }
-  .link { @apply text-blue-600 hover:underline; }
+  .card {
+    @apply rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-shadow duration-150;
+  }
+  .card-title {
+    @apply mb-3 text-[15px] font-semibold tracking-[-0.015em] text-[#12304A];
+  }
+  .btn {
+    @apply inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[13px] font-medium whitespace-nowrap text-slate-700 shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition-all duration-150 hover:border-slate-300 hover:bg-slate-50 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-primary {
+    @apply border-[#12304A] bg-[#12304A] text-white shadow-[0_1px_2px_rgba(18,48,74,0.22)] hover:border-[#0B1E30] hover:bg-[#0B1E30];
+  }
+  .btn-teal {
+    @apply border-[#00A6A6] bg-[#00A6A6] text-white shadow-[0_1px_2px_rgba(0,166,166,0.25)] hover:border-[#008E8E] hover:bg-[#008E8E];
+  }
+  .btn-danger {
+    @apply border-red-200 bg-white text-red-600 hover:border-red-300 hover:bg-red-50;
+  }
+  .btn-sm {
+    @apply rounded-md px-2.5 py-1 text-xs;
+  }
+  .input {
+    @apply w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[14px] text-slate-900 shadow-[0_1px_1px_rgba(15,23,42,0.02)] outline-none transition-all duration-150 placeholder:text-slate-400 focus:border-[#00A6A6] focus:ring-2 focus:ring-[#00A6A6]/20;
+  }
+  .label {
+    @apply mb-1 block text-xs font-medium text-slate-500;
+  }
+  .sub {
+    @apply text-xs text-slate-500;
+  }
+  .tbl {
+    @apply w-full border-collapse text-[13px];
+  }
+  .tbl th {
+    @apply border-b border-slate-200/90 bg-slate-50/80 px-3 py-2.5 text-left text-[12px] font-medium whitespace-nowrap text-slate-500;
+  }
+  .tbl td {
+    @apply border-b border-slate-100 px-3 py-2.5 align-top transition-colors duration-100;
+  }
+  .tbl tbody tr:hover td {
+    @apply bg-slate-50/70;
+  }
+  .tbl tbody tr:last-child td {
+    @apply border-b-0;
+  }
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium whitespace-nowrap;
+  }
+  .b-red {
+    @apply border-red-200/80 bg-red-50/90 text-red-700;
+  }
+  .b-yel {
+    @apply border-amber-200/80 bg-amber-50/90 text-amber-800;
+  }
+  .b-grn {
+    @apply border-emerald-200/80 bg-emerald-50/90 text-emerald-700;
+  }
+  .b-blue {
+    @apply border-[#00A6A6]/25 bg-[#E6F6F6] text-[#12304A];
+  }
+  .b-gray {
+    @apply border-slate-200/80 bg-slate-100/80 text-slate-600;
+  }
+  .warn {
+    @apply rounded-lg border border-amber-200/90 bg-amber-50/80 px-3.5 py-2.5 text-[13px] text-amber-900;
+  }
+  .err {
+    @apply rounded-lg border border-red-200/90 bg-red-50/80 px-3.5 py-2.5 text-[13px] text-red-700;
+  }
+  .link {
+    @apply font-medium text-[#0B6E78] transition-colors hover:text-[#12304A] hover:underline;
+  }
+  .kpi-card {
+    @apply rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all duration-150 hover:border-slate-300 hover:shadow-[0_4px_12px_rgba(15,23,42,0.05)];
+  }
+}
+
+.animate-fade-up {
+  animation: fadeUp 0.22s ease-out both;
+}
+
+.animate-modal-in {
+  animation: modalIn 0.16s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @media print {

@@ -6,13 +6,16 @@ import { fmtDateFull, fmtDateTime } from "@/lib/dates";
 import { fmtNum } from "@/lib/orders";
 import { paidOf, r2, rmbUpper } from "@/lib/finance";
 import { exportResponse, type Block } from "@/lib/export/render";
+import { parseId } from "@/lib/params";
 
 /** 对账单导出：PDF / Word（发给对方核对）/ Excel（财务做账） */
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const u = await getUser();
   if (!u) return new Response("请先登录", { status: 401 });
   if (!u.canSeeCost) return new Response("没有权限", { status: 403 });
-  const st = await db.statement.findUnique({ where: { id: Number((await params).id) }, include: { lines: { orderBy: [{ sort: "asc" }, { id: "asc" }] }, payments: true, invoices: true } });
+  const id = parseId((await params).id);
+  if (!id) return new Response("对账单不存在", { status: 404 });
+  const st = await db.statement.findUnique({ where: { id }, include: { lines: { orderBy: [{ sort: "asc" }, { id: "asc" }] }, payments: true, invoices: true } });
   if (!st) return new Response("对账单不存在", { status: 404 });
   const isC = st.partyType === "customer";
   const who = isC ? await db.customer.findUnique({ where: { id: st.customerId! } }) : await db.supplier.findUnique({ where: { id: st.supplierId! } });

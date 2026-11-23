@@ -11,7 +11,7 @@ export const WARN_DAYS = 3; // 交期前几天变黄
 
 export const statusColor: Record<string, string> = {
   已接单: "b-gray", 已制单: "b-gray", 待客户确认: "b-yel", 已确认: "b-blue", 已下采购: "b-blue",
-  部分发货: "b-blue", 全部发货: "b-grn", 已完成: "b-grn", 已取消: "b-gray", 待退回: "b-yel", 已收退货: "b-blue",
+  部分发货: "b-blue", 库存备货: "b-blue", 全部发货: "b-grn", 已完成: "b-grn", 已取消: "b-gray", 待退回: "b-yel", 已收退货: "b-blue",
 };
 
 export type RiskInput = {
@@ -69,6 +69,8 @@ export function stuckAt(o: RiskInput, now = new Date()) {
     }
     case "全部发货":
       return "等工厂签收后完成";
+    case "库存备货":
+      return "从库存备货，待登记发货";
     case "待退回":
       return "等客户退回货物";
     case "已收退货":

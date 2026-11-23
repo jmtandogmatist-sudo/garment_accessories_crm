@@ -9,10 +9,12 @@ import ConfirmButton from "@/components/ConfirmButton";
 import {
   removeLine, addAdjustment, addRebate, updateStatementMeta, setStatementStatus, addInvoice, deleteInvoice, addPayment, deletePayment, allocatePayment,
 } from "@/actions/finance";
+import { parseId } from "@/lib/params";
 
 export default async function StatementPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ err?: string }> }) {
   await requireCostPage();
-  const id = Number((await params).id);
+  const id = parseId((await params).id);
+  if (!id) notFound();
   const { err } = await searchParams;
   const st = await db.statement.findUnique({
     where: { id },

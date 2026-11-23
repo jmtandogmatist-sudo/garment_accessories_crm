@@ -1,21 +1,36 @@
-# 胶条辅料管理系统（原型 v0.1）
+# 衣凡达胶条辅料管理系统
 
-用于验证可行性的原型。数据库目前用 SQLite（单文件），正式部署时换成 PostgreSQL。
+官网与业务后台共用 PostgreSQL。生产部署、备份、恢复和回滚见 [部署手册](DEPLOYMENT.md)。
 
 ## 启动
 
 ```bash
 cd system
 npm install
-npm run db:reset   # 建表 + 导入两份报价单 + 生成示例数据（会清空现有数据）
-npm run dev        # 打开 http://localhost:3000
+cp .env.example .env # 首次使用时配置 PostgreSQL 和会话密钥
+npm run db:migrate  # 应用已提交的迁移
+npm run dev         # 打开 http://localhost:3000
 ```
 
-## 试用账号（仅本地试用，密码都是 123456）
+本机没有 PostgreSQL / Docker 时，可用项目自带的 PostgreSQL 16（数据保存在忽略目录 `.local-postgres/`）：
+
+先把 `.env` 中的两个数据库地址改为 `postgresql://crm:local-crm-password@127.0.0.1:55432/garment_crm?schema=public` 和 `postgresql://crm:local-crm-password@127.0.0.1:55432/garment_crm_test?schema=public`，分别对应 `DATABASE_URL`、`TEST_DATABASE_URL`。`SESSION_SECRET` 使用随机值，不沿用示例值。
+
+```bash
+npm run db:local    # 终端 1，保持运行
+npm run db:migrate  # 终端 2，首次或代码更新后执行
+npm run dev         # 终端 2
+```
+
+完整回归使用 `.env` 中独立的 `TEST_DATABASE_URL`（数据库名必须以 `_test` 结尾），禁止指向开发库或生产库。
+
+## 试用账号（仅独立测试库，密码都是 123456）
+
+设置以 `_test` 结尾的 `TEST_DATABASE_URL` 后执行 `npm run test:db`，该命令会重建测试业务数据。
 
 | 姓名 | 手机号（登录账号） | 角色 | 能看到采购价 / 系数 |
 |---|---|---|---|
-| 老板 | 13800000001 | 老板、业务、财务 | ✅ |
+| 陈晓燕 | 13800000001 | 老板、业务、财务 | ✅ |
 | 小李 | 13800000002 | 业务、跟单 | ❌ |
 | 阿芳 | 13800000003 | 跟单、仓库 | ❌ |
 | 小陈 | 13800000004 | 实验、业务 | ❌ |
@@ -59,6 +74,23 @@ npm run dev        # 打开 http://localhost:3000
 - 左侧"对账结算"（老板 / 财务）：应收、应付总览 → 生成对账单（先预览）→ 发给对方确认 → 开票 → 收付款；预收 / 预付款可抵扣对账单
 - 客户按实际发货对账，供应商按到货 × 进价对账；供应商返点按"供应商 → 月度返点规则"自动计算
 - 逻辑在 `src/lib/finance.ts`、`src/actions/finance.ts`
+
+## 库存
+
+- 左侧"库存"：库存现量（按规格 / 按批次）、出入库流水、入库、出库 / 调拨、盘点、仓库
+- 库存 = 出入库流水汇总；胶条按米、整幅按平方米，按盘入库自动换算；批次、保质期、加权平均成本
+- 和订单打通："经我方仓库"的采购到仓自动入库；发货自动按先到期、先入库出库；删除发货批次自动回退；客户退货选"入我方仓库"自动入库；库存够时订单可以"用库存备货"不下采购
+- 提醒：低于安全库存、30 天内到期 / 已过期
+- 老数据补录：`src/lib/inventory.ts` 里的 `backfillFromOrders()`（示例数据会自动调用）
+
+## 型号
+
+- 型号不设预置清单，录单 / 实验 / 入库时自由填写；价格靠录单时选"产品系列 + 厚度 + 宽度"带出
+
+## 实验和订单关联
+
+- 订单型号来自实验方案时自动关联；订单页、实验页都可以手工关联 / 取消；订单页可"为这张订单新建实验"
+- 实验通过后可"一键接单"，生成一条已接单的订单并关联
 
 ## 导出（PDF / Word）
 

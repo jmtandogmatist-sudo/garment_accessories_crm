@@ -3,10 +3,13 @@ import { redirect } from "next/navigation";
 import bcrypt from "bcryptjs";
 import { db } from "@/lib/db";
 import { setSession, clearSession, requireUser } from "@/lib/auth";
+import { checkRateLimit } from "@/lib/rateLimit";
+import { recordAudit } from "@/lib/audit";
 
 export async function login(formData: FormData) {
   const phone = String(formData.get("phone") || "").trim();
   const password = String(formData.get("password") || "");
+  if (!phone || !checkRateLimit(`login:${phone}`, 20, 60 * 1000).ok) redirect("/login?e=1");
   const u = await db.user.findUnique({ where: { phone } });
   if (!u || !u.active || !(await bcrypt.compare(password, u.passwordHash))) redirect("/login?e=1");
   await setSession(u.id);
@@ -53,5 +56,6 @@ export async function resetPassword(userId: number, formData: FormData) {
   if (pw.length < PW_MIN) redirect(`/users?err=${encodeURIComponent(`临时密码至少 ${PW_MIN} 位`)}`);
   const target = await db.user.findUniqueOrThrow({ where: { id: userId } });
   await db.user.update({ where: { id: userId }, data: { passwordHash: await bcrypt.hash(pw, 10), mustChangePassword: userId !== me.id, passwordChangedAt: new Date() } });
+  await recordAudit({ user: me, action: "user.resetPassword", entityType: "user", entityId: userId, summary: `重置账号 ${target.name}（${target.phone}）的登录密码` });
   redirect(`/users?msg=${encodeURIComponent(`已重置 ${target.name} 的密码，对方下次登录需要改密码；他之前的登录已失效`)}`);
 }

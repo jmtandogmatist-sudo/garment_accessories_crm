@@ -12,13 +12,14 @@ import { parseMcWorkbook, parseYayinWorkbook, ParsedSeries } from "../src/lib/qu
 import { lookupListPrice, amountOf, toMeters, round, SeriesPriceInfo } from "../src/lib/pricing";
 import { addDays, dayKey, parseDay } from "../src/lib/dates";
 import { pad } from "../src/lib/codes";
+import { backfillFromOrders } from "../src/lib/inventory";
 
 const db = new PrismaClient();
 
 // 测试账号（仅用于本地试用，正式上线前修改）
 export const TEST_PASSWORD = "123456";
 const USERS = [
-  { name: "老板", phone: "13800000001", roles: "老板,业务,财务" },
+  { name: "陈晓燕", phone: "13800000001", roles: "老板,业务,财务" },
   { name: "小李", phone: "13800000002", roles: "业务,跟单" },
   { name: "阿芳", phone: "13800000003", roles: "跟单,仓库" },
   { name: "小陈", phone: "13800000004", roles: "实验,业务" },
@@ -44,9 +45,11 @@ const TEST_ITEMS: [string, string, string, string][] = [
   ["环保合规", "无氟（PFC-free / PFAS-free）", "客户品牌限用物质清单（RSL）", "证书 / 报告"],
 ];
 
+// 型号不入库（录单时自填），只在生成示例订单时用来找价格
+const codeToSeries = new Map<string, number>();
 async function importSeries(supplierId: number, list: ParsedSeries[]) {
   for (const s of list) {
-    await db.productSeries.create({
+    const created = await db.productSeries.create({
       data: {
         supplierId,
         name: s.name,
@@ -56,20 +59,20 @@ async function importSeries(supplierId: number, list: ParsedSeries[]) {
         minWidth: s.minWidth,
         metersPerRoll: s.metersPerRoll ?? (s.pricingUnit === "米" ? 100 : null),
         notes: s.notes.join("\n") || null,
-        models: { create: s.models.map((code) => ({ code })) },
         prices: { create: s.prices },
         fullWidths: { create: s.fullWidths },
       },
     });
+    for (const code of s.models) if (!codeToSeries.has(code)) codeToSeries.set(code, created.id);
   }
 }
 
 async function main() {
   // 清空（按依赖顺序）
   for (const m of [
-    "payment", "invoice", "statementLine", "statement", "reminderLog", "setting", "issueLog", "issue", "attachment", "importJob", "followUp", "shipmentItem", "shipment", "purchaseItem", "purchaseOrder", "orderItem", "order",
+    "publishedContent", "auditLog", "codeSequence", "stockReservation", "inquiry", "stockMove", "safetyStock", "warehouse", "orderExperiment", "payment", "invoice", "statementLine", "statement", "reminderLog", "setting", "issueLog", "issue", "attachment", "importJob", "followUp", "shipmentItem", "shipment", "purchaseItem", "purchaseOrder", "orderItem", "order",
     "scheme", "experimentTest", "experiment", "testItem", "priceChange", "customerMarkup", "fullWidthPrice",
-    "priceEntry", "productModel", "productSeries", "supplier", "customerFactory", "factory",
+    "priceEntry", "productSeries", "supplier", "customerFactory", "factory",
     "customerContact", "customer", "user",
   ] as const) {
     // @ts-expect-error 动态访问模型
@@ -123,9 +126,9 @@ async function main() {
   const cHY = await mkCustomer("恒裕国际", "预付", users["小李"], [fGZ.id, fDG.id], "Lisa");
 
   // ---- 价格查询工具 ----
-  const allSeries = await db.productSeries.findMany({ include: { prices: true, fullWidths: true, models: true } });
+  const allSeries = await db.productSeries.findMany({ include: { prices: true, fullWidths: true } });
   const byCode = new Map<string, (typeof allSeries)[number]>();
-  for (const s of allSeries) for (const m of s.models) if (!byCode.has(m.code)) byCode.set(m.code, s);
+  for (const [code, sid] of codeToSeries) byCode.set(code, allSeries.find((s) => s.id === sid)!);
   const info = (s: (typeof allSeries)[number]): SeriesPriceInfo => s;
 
   // 恒裕对 MC-481 系列有专属系数
@@ -142,7 +145,7 @@ async function main() {
       no: "EX-" + dayKey(addDays(now, -12)).slice(2).replace(/-/g, "") + "-01",
       customerId: cHJ.id, styleNo: "HJ-W2611", fabric: "尼龙 400T 涂层，黑色", requirement: "水洗 20 次不开胶；耐水压 ≥ 10000mm",
       modelCode: "MC-305", thickness: 0.3, width: 15, color: "黑", temperature: "160℃", pressTime: "12 秒", pressure: "4 kg",
-      equipment: "热风压胶机", executor: "我们", tester: "小陈", testDate: day(-12), conclusion: "通过",
+      equipment: "热风压胶机", executor: "北京衣凡达服装贸易有限公司", tester: "小陈", testDate: day(-12), conclusion: "通过",
       factoryTemperature: "145℃", factoryPressTime: "12 秒", factoryPressure: "3 kg", factoryFabricNote: "大货第 2 缸，手感偏硬",
       tests: {
         create: [
@@ -178,7 +181,7 @@ async function main() {
       no: "EX-" + dayKey(addDays(now, -1)).slice(2).replace(/-/g, "") + "-01",
       customerId: cSD.id, fabric: "春亚纺，透明涂层", requirement: "耐水压 ≥ 5000mm",
       modelCode: "MC-208", thickness: 0.1, width: 20, color: "透明", temperature: "155℃", pressTime: "10 秒", pressure: "4 kg",
-      executor: "我们", tester: "小陈", testDate: day(-1), conclusion: "进行中",
+      executor: "北京衣凡达服装贸易有限公司", tester: "小陈", testDate: day(-1), conclusion: "进行中",
       tests: { create: [{ testItemId: t("耐静水压"), requirement: "≥ 5000 mm" }, { testItemId: t("胶条剥离强度"), requirement: "≥ 12 N" }] },
     },
   });
@@ -325,8 +328,30 @@ async function main() {
     void s;
   }
 
+  // ---- 库存：仓库、期初库存、订单产生的流水、安全库存 ----
+  const mainWh = await db.warehouse.create({ data: { name: "主仓库", address: "东莞市某某路 88 号 1 楼", isDefault: true } });
+  await db.warehouse.create({ data: { name: "江门备货仓", address: "江门市新会区某某工业园" } });
+  const opening: [string, number, number | null, string, number, string, number, number][] = [
+    // 型号, 厚度, 宽度, 颜色, 数量(米/㎡), 批次, 成本, 保质期(天后)
+    ["MC-305", 0.3, 15, "黑", 6000, "QC2609-A", 0.39, 200],
+    ["MC-305", 0.3, 15, "黑", 2000, "QC2610-B", 0.4, 20],
+    ["MC-484", 0.15, 18, "白", 1500, "QC2610-C", 0.58, 150],
+    ["MC-208", 0.1, 20, "透明", 5000, "QC2608-D", 0.1, -5],
+    ["MC-3108", 0.1, null, "白", 800, "QC2610-E", 4.5, 300],
+  ];
+  for (const [i, [code, th, w, color, qty, batch, cost, exp]] of opening.entries()) {
+    const s = byCode.get(code);
+    await db.stockMove.create({ data: {
+      voucherNo: `IN-${dayKey(addDays(now, -40)).slice(2).replace(/-/g, "")}-${pad(i + 1, 3)}`, type: "期初入库", direction: "in", date: day(-40), warehouseId: mainWh.id,
+      modelCode: code, productName: s?.name ?? null, thickness: th, width: w, color, unit: w ? "米" : "平方米", qty, batchNo: batch, unitCost: cost, expiryDate: day(exp), note: "期初库存（示例）",
+    } });
+  }
+  await db.safetyStock.create({ data: { modelCode: "MC-484", thickness: 0.15, width: 18, color: "白", unit: "米", minQty: 3000 } });
+  await db.safetyStock.create({ data: { modelCode: "MC-305", thickness: 0.3, width: 15, color: "黑", unit: "米", minQty: 2000 } });
+  await backfillFromOrders(console.log);
+
   const counts = {
-    系列: await db.productSeries.count(), 型号: await db.productModel.count(), 价格: await db.priceEntry.count(),
+    系列: await db.productSeries.count(), 价格: await db.priceEntry.count(),
     订单: await db.order.count(), 实验: await db.experiment.count(),
   };
   console.log("初始化完成", counts);

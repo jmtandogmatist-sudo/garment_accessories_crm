@@ -1,14 +1,21 @@
 import Link from "next/link";
+import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { risk, statusColor, stuckAt, isOpen, fmtNum, spec } from "@/lib/orders";
 import { fmtDate } from "@/lib/dates";
-import { queryOrders, ORDER_TABS as TABS } from "@/lib/orderQuery";
+import { queryOrdersPage, ORDER_TABS as TABS } from "@/lib/orderQuery";
+import Pager from "@/components/Pager";
 
-export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ tab?: string; q?: string }> }) {
+export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ tab?: string; q?: string; page?: string; size?: string }> }) {
   const u = await requireUser();
   const sp = await searchParams;
   const q = sp.q?.trim();
-  const { tab, orders } = await queryOrders(sp.tab, q, u.id);
+  const size = [20, 50, 100].includes(Number(sp.size)) ? Number(sp.size) : 20;
+  const [{ tab, orders, total, page }, unmade] = await Promise.all([
+    queryOrdersPage(sp.tab, q, u.id, Number(sp.page) || 1, size),
+    db.order.count({ where: { status: "已接单" } }),
+  ]);
+  const href = (p: Record<string, string>) => "/orders?" + new URLSearchParams(Object.entries({ tab, q: q ?? "", size: String(size), page: String(page), ...p }).filter(([, v]) => v)).toString();
 
   return (
     <div>
@@ -22,10 +29,10 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {TABS.map((t) => (
-          <Link key={t} href={`/orders?tab=${t}${q ? `&q=${encodeURIComponent(q)}` : ""}`} className={`btn btn-sm ${t === tab ? "btn-primary" : ""}`}>{t}</Link>
+          <Link key={t} href={`/orders?tab=${t}${q ? `&q=${encodeURIComponent(q)}` : ""}${size !== 20 ? `&size=${size}` : ""}`} className={`btn btn-sm ${t === tab ? "btn-primary" : ""}`}>{t}{t === "已接单" && unmade > 0 && <span className="ml-1 rounded-full bg-red-500 px-1.5 text-[11px] text-white">{unmade}</span>}</Link>
         ))}
         <form className="ml-auto flex gap-2">
-          <input type="hidden" name="tab" value={tab} />
+          <input type="hidden" name="tab" value={tab} /><input type="hidden" name="size" value={size} />
           <input name="q" defaultValue={q} className="input w-56" placeholder="订单号 / 客户 / 型号 / 款号 / PO" />
           <button className="btn">搜索</button>
         </form>
@@ -54,6 +61,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           </tbody>
         </table>
       </div>
+      <Pager total={total} page={page} size={size} href={href} />
     </div>
   );
 }

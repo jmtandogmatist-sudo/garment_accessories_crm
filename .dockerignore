@@ -1,0 +1,9 @@
+.git
+.next*
+node_modules
+.env*
+prisma/*.db*
+prisma/seed-data
+uploads*
+tests/results
+tmp

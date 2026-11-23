@@ -6,11 +6,13 @@ import { COMPANY } from "@/lib/company";
 import { fmtDateFull } from "@/lib/dates";
 import { fmtNum, spec } from "@/lib/orders";
 import PrintButton from "@/components/PrintButton";
+import { parseId } from "@/lib/params";
 
 export default async function DeliveryNote({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ s?: string }> }) {
   await requireUser();
-  const id = Number((await params).id);
-  const sid = Number((await searchParams).s);
+  const id = parseId((await params).id);
+  const sid = parseId((await searchParams).s);
+  if (!id || !sid) notFound();
   const s = await db.shipment.findFirst({ where: { id: sid, orderId: id }, include: { items: { include: { orderItem: true } }, order: { include: { customer: true, factory: true } } } });
   if (!s) notFound();
   const o = s.order;

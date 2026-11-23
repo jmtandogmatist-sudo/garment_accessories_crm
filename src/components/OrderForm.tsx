@@ -68,10 +68,11 @@ export default function OrderForm({
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const codeIndex = useMemo(() => {
+  // 产品系列按供应商分组，录单时选系列来带出价格（型号是自由填写的）
+  const bySupplier = useMemo(() => {
     const m = new Map<string, FormSeries[]>();
-    for (const s of series) for (const c of s.models) m.set(c.toUpperCase(), [...(m.get(c.toUpperCase()) ?? []), s]);
-    return m;
+    for (const s of series) m.set(s.supplier, [...(m.get(s.supplier) ?? []), s]);
+    return [...m];
   }, [series]);
   const seriesById = useMemo(() => new Map(series.map((s) => [s.id, s])), [series]);
 
@@ -111,13 +112,17 @@ export default function OrderForm({
         if (it.key !== key) return it;
         let next = { ...it, ...patch };
         if (patch.modelCode !== undefined) {
-          const cands = codeIndex.get(patch.modelCode.trim().toUpperCase()) ?? [];
-          next.seriesId = cands[0]?.id ?? null;
-          const ths = [...new Set(cands[0]?.prices.map((p) => p.thickness) ?? [])];
-          if (next.thickness == null || !ths.includes(next.thickness)) next.thickness = ths.length === 1 ? ths[0] : next.thickness;
-          if (cands[0]?.pricingUnit === "平方米") { next.unit = "平方米"; next.width = null; }
           const sc = customer?.schemes.find((x) => x.modelCode === patch.modelCode);
           next.schemeId = sc?.id ?? null;
+          // 这个客户以前下过同型号：沿用当时的产品系列
+          if (!next.seriesId) next.seriesId = customer?.recent.find((r) => r.modelCode === patch.modelCode && r.seriesId)?.seriesId ?? null;
+        }
+        if (patch.seriesId !== undefined) {
+          const s = patch.seriesId ? seriesById.get(patch.seriesId) : undefined;
+          const ths = [...new Set(s?.prices.map((p) => p.thickness) ?? [])];
+          if (next.thickness == null || !ths.includes(next.thickness)) next.thickness = ths.length === 1 ? ths[0] : null;
+          if (s?.pricingUnit === "平方米") { next.unit = "平方米"; next.width = null; }
+          else if (next.unit === "平方米") next.unit = "米";
         }
         if (!("price" in patch)) next = autoPrice(next);
         return next;
@@ -125,8 +130,8 @@ export default function OrderForm({
     );
 
   const addFrom = (src: { modelCode: string; seriesId?: number | null; thickness: number | null; width: number | null; color: string | null; schemeId?: number; unit?: string }) => {
-    const cands = codeIndex.get(src.modelCode.toUpperCase()) ?? [];
-    const s = src.seriesId ? seriesById.get(src.seriesId) : cands[0];
+    const sid = src.seriesId ?? customer?.recent.find((r) => r.modelCode === src.modelCode && r.seriesId)?.seriesId ?? null;
+    const s = sid ? seriesById.get(sid) : undefined;
     const it = autoPrice({
       ...blank(), modelCode: src.modelCode, seriesId: s?.id ?? null, thickness: src.thickness, width: src.width, color: src.color ?? "",
       schemeId: src.schemeId ?? customer?.schemes.find((x) => x.modelCode === src.modelCode)?.id ?? null,
@@ -257,7 +262,7 @@ export default function OrderForm({
               <div className="flex flex-wrap gap-2">
                 {customer.recent.map((r, i) => (
                   <button type="button" key={i} onClick={() => addFrom(r)} className="rounded-full border border-gray-300 bg-gray-50 px-3 py-1 text-xs hover:bg-gray-100">
-                    {r.modelCode} {r.width ? `${r.thickness}×${r.width}mm` : `${r.thickness}mm`} {r.color} · 上次 {r.price} · {r.date.slice(5)}
+                    {r.modelCode} {r.width ? `${r.thickness}×${r.width}mm` : `${r.thickness}mm`} {r.color} · 上次 {Math.round(r.price * 10000) / 10000} · {r.date.slice(5)}
                   </button>
                 ))}
               </div>
@@ -268,11 +273,9 @@ export default function OrderForm({
 
       <div className="card">
         <h3 className="card-title">订单明细</h3>
-        <datalist id="model-codes">{[...codeIndex.keys()].map((c) => <option key={c} value={c} />)}</datalist>
         <div className="space-y-3">
           {items.map((it, idx) => {
             const { s, lp, mk, sug } = calc(it);
-            const cands = codeIndex.get(it.modelCode.trim().toUpperCase()) ?? [];
             const ths = [...new Set(s?.prices.map((p) => p.thickness) ?? [])].sort((a, b) => a - b);
             const ws = [...new Set(s?.prices.filter((p) => p.thickness === it.thickness && p.width).map((p) => p.width as number) ?? [])].sort((a, b) => a - b);
             const last = lastPrice(it);
@@ -280,14 +283,13 @@ export default function OrderForm({
             return (
               <div key={it.key} className="rounded-lg border border-gray-200 p-3">
                 <div className="grid grid-cols-2 gap-2 md:grid-cols-8">
-                  <div className="col-span-2 md:col-span-2"><label className="label">型号 {idx + 1}</label>
-                    <input list="model-codes" className="input" value={it.modelCode} placeholder="如 MC-305" onChange={(e) => update(it.key, { modelCode: e.target.value.toUpperCase() })} />
-                    {s ? <div className="sub mt-1 truncate">{s.name} · {s.supplier}</div> : it.modelCode ? <div className="mt-1 text-xs text-amber-700">产品库里没有这个型号，价格需手填</div> : null}
-                    {cands.length > 1 && (
-                      <select className="input mt-1" value={it.seriesId ?? ""} onChange={(e) => update(it.key, { seriesId: Number(e.target.value) })}>
-                        {cands.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                      </select>
-                    )}
+                  <div className="col-span-2 md:col-span-2"><label className="label">型号 {idx + 1}（自填）</label>
+                    <input className="input" value={it.modelCode} placeholder="如 MC-305" onChange={(e) => update(it.key, { modelCode: e.target.value.toUpperCase() })} />
+                    <select className="input mt-1" value={it.seriesId ?? ""} onChange={(e) => update(it.key, { seriesId: e.target.value ? Number(e.target.value) : null })}>
+                      <option value="">选产品系列（带出价格）…</option>
+                      {bySupplier.map(([sup, list]) => <optgroup key={sup} label={sup}>{list.map((x) => <option key={x.id} value={x.id}>{x.name}{x.modelRange ? `（${x.modelRange}）` : ""}</option>)}</optgroup>)}
+                    </select>
+                    {!s && it.modelCode && <div className="mt-1 text-xs text-amber-700">没选产品系列，价格需要手填</div>}
                   </div>
                   <div><label className="label">厚度 mm</label>
                     {ths.length ? (
@@ -297,9 +299,9 @@ export default function OrderForm({
                     ) : <input type="number" step="0.01" className="input" value={it.thickness ?? ""} onChange={(e) => update(it.key, { thickness: e.target.value ? Number(e.target.value) : null })} />}
                   </div>
                   <div><label className="label">宽度 mm</label>
-                    <input type="number" step="0.5" list={`w-${it.key}`} className="input" value={it.width ?? ""} disabled={s?.pricingUnit === "平方米"}
+                    <input type="number" step="0.5" list={`w-${idx}`} className="input" value={it.width ?? ""} disabled={s?.pricingUnit === "平方米"}
                       placeholder={s?.pricingUnit === "平方米" ? "整幅" : ""} onChange={(e) => update(it.key, { width: e.target.value ? Number(e.target.value) : null })} />
-                    <datalist id={`w-${it.key}`}>{ws.map((w) => <option key={w} value={w} />)}</datalist>
+                    <datalist id={`w-${idx}`}>{ws.map((w) => <option key={w} value={w} />)}</datalist>
                   </div>
                   <div><label className="label">颜色</label><input className="input" value={it.color} onChange={(e) => update(it.key, { color: e.target.value })} /></div>
                   <div><label className="label">数量</label><input type="number" step="any" className="input" value={it.qty || ""} onChange={(e) => update(it.key, { qty: Number(e.target.value) })} /></div>

@@ -1,11 +1,19 @@
+import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { saveSupplier } from "@/actions/master";
+import { parseId } from "@/lib/params";
 
 export default async function SupplierEdit({ params }: { params: Promise<{ id: string }> }) {
   await requireUser();
   const raw = (await params).id;
-  const s = raw === "new" ? null : await db.supplier.findUnique({ where: { id: Number(raw) } });
+  let s = null;
+  if (raw !== "new") {
+    const id = parseId(raw);
+    if (!id) notFound();
+    s = await db.supplier.findUnique({ where: { id } });
+    if (!s) notFound();
+  }
   return (
     <form action={saveSupplier.bind(null, s?.id ?? null)} className="card max-w-2xl space-y-3">
       <h1 className="text-lg font-semibold">{s ? "编辑供应商" : "新建供应商"}</h1>

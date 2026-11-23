@@ -7,10 +7,12 @@ import { initialFromOrder, localDateTime } from "@/lib/orderInitial";
 import { EDITABLE } from "@/lib/orders";
 import OrderForm from "@/components/OrderForm";
 import { saveOrder } from "@/actions/orders";
+import { parseId } from "@/lib/params";
 
 export default async function EditOrderPage({ params }: { params: Promise<{ id: string }> }) {
   const u = await requireUser();
-  const id = Number((await params).id);
+  const id = parseId((await params).id);
+  if (!id) notFound();
   const o = await db.order.findUnique({ where: { id } });
   if (!o) notFound();
   if (!EDITABLE.includes(o.status)) {

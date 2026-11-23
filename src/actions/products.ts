@@ -2,8 +2,7 @@
 import { redirect, unstable_rethrow } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { requireCost, requireUser } from "@/lib/auth";
-import { expandModelCodes } from "@/lib/codes";
+import { requireCost } from "@/lib/auth";
 import { parseAnyQuote, type ParsedSeries } from "@/lib/quoteParser";
 
 const s = (f: FormData, k: string) => {
@@ -30,14 +29,6 @@ async function guard(path: string, fn: () => Promise<void>) {
   revalidatePath(path);
 }
 
-/** 型号输入：支持 "MC-301至MC-319"、"MC-445/454B/455"、逗号或换行分隔 */
-function parseCodes(text: string) {
-  return [...new Set(text.split(/[\n,，、;；\s]+/).filter(Boolean).flatMap((x) => {
-    const e = expandModelCodes(x);
-    return e.length ? e : [x];
-  }).map((c) => c.toUpperCase()))];
-}
-
 // ---------- 系列 ----------
 export async function createSeries(f: FormData) {
   let id = 0;
@@ -53,7 +44,6 @@ export async function createSeries(f: FormData) {
         supplierId, name, modelRange, category: s(f, "category") ?? "手工录入", pricingUnit,
         minWidth: n(f, "minWidth"), metersPerRoll: n(f, "metersPerRoll") ?? (pricingUnit === "米" ? 100 : null),
         defaultMarkup: n(f, "defaultMarkup") ?? 1.25, notes: s(f, "notes"),
-        models: { create: modelRange ? parseCodes(modelRange).map((code) => ({ code })) : [] },
       },
     });
     id = created.id;
@@ -182,49 +172,13 @@ export async function deleteFullWidth(id: number) {
 }
 
 // ---------- 型号 ----------
-export async function addModels(seriesId: number, f: FormData) {
-  await guard(`/products/${seriesId}`, async () => {
-    await requireUser();
-    const codes = parseCodes(String(f.get("codes") ?? ""));
-    if (!codes.length) throw new Error("请填写型号");
-    const exist = new Set((await db.productModel.findMany({ where: { seriesId } })).map((m) => m.code));
-    const add = codes.filter((c) => !exist.has(c));
-    if (add.length) await db.productModel.createMany({ data: add.map((code) => ({ seriesId, code })) });
-  });
-}
-
-export async function deleteModel(id: number) {
-  const m = await db.productModel.findUniqueOrThrow({ where: { id } });
-  await guard(`/products/${m.seriesId}`, async () => {
-    await requireUser();
-    await db.productModel.delete({ where: { id } });
-  });
-}
-
-/** 批量填写型号属性：默认只填空白，勾选"覆盖"才改已有内容 */
-export async function bulkModelAttrs(seriesId: number, f: FormData) {
-  await guard(`/products/${seriesId}`, async () => {
-    await requireUser();
-    const overwrite = f.get("overwrite") === "1";
-    const fields = ["fabric", "color", "temperature", "performance"] as const;
-    const vals = Object.fromEntries(fields.map((k) => [k, s(f, k)]).filter(([, v]) => v)) as Partial<Record<(typeof fields)[number], string>>;
-    if (!Object.keys(vals).length) throw new Error("请至少填写一项属性");
-    const models = await db.productModel.findMany({ where: { seriesId } });
-    for (const m of models) {
-      const data: Record<string, string> = {};
-      for (const [k, v] of Object.entries(vals)) if (overwrite || !m[k as (typeof fields)[number]]) data[k] = v as string;
-      if (Object.keys(data).length) await db.productModel.update({ where: { id: m.id }, data });
-    }
-  });
-}
-
 // ---------- 导入报价单 ----------
 export type ImportPreview = {
   jobId: number;
   format: string;
   supplier: string;
   footer: string[];
-  rows: { name: string; modelRange: string; status: "新系列" | "已有系列"; newPrices: number; changed: { spec: string; old: number; now: number }[]; same: number; newModels: number; fullWidths: number }[];
+  rows: { name: string; modelRange: string; status: "新系列" | "已有系列"; newPrices: number; changed: { spec: string; old: number; now: number }[]; same: number; fullWidths: number }[];
   error?: string;
 };
 
@@ -244,7 +198,7 @@ export async function previewImport(_prev: ImportPreview | null, f: FormData): P
   }
   if (!parsed.series.length) return { ...empty, format: parsed.format, error: "没有识别出价格。请用系统标准模板（页面上可以下载），或发给开发人员适配新的报价单格式" };
   const supplier = await db.supplier.findUniqueOrThrow({ where: { id: supplierId } });
-  const existing = await db.productSeries.findMany({ where: { supplierId }, include: { prices: true, models: true } });
+  const existing = await db.productSeries.findMany({ where: { supplierId }, include: { prices: true } });
   const rows: ImportPreview["rows"] = parsed.series.map((ps) => {
     const ex = existing.find((e) => e.name === ps.name && (e.modelRange ?? "") === ps.modelRange);
     const changed: ImportPreview["rows"][number]["changed"] = [];
@@ -255,8 +209,7 @@ export async function previewImport(_prev: ImportPreview | null, f: FormData): P
       else if (!eq(old.priceTax, p.priceTax) || !eq(old.priceNoTax, p.priceNoTax)) changed.push({ spec: `${p.thickness}${p.width ? `×${p.width}` : ""}mm`, old: old.priceTax, now: p.priceTax });
       else same++;
     }
-    const newModels = ps.models.filter((c) => !ex?.models.some((m) => m.code === c)).length;
-    return { name: ps.name, modelRange: ps.modelRange, status: ex ? "已有系列" : "新系列", newPrices, changed, same, newModels, fullWidths: ps.fullWidths.length };
+    return { name: ps.name, modelRange: ps.modelRange, status: ex ? "已有系列" : "新系列", newPrices, changed, same, fullWidths: ps.fullWidths.length };
   });
   const job = await db.importJob.create({ data: { supplierId, fileName: file.name, payload: JSON.stringify({ series: parsed.series, footer: parsed.footer }), userId: u.id } });
   return { jobId: job.id, format: parsed.format, supplier: supplier.name, footer: parsed.footer, rows };
@@ -270,13 +223,13 @@ export async function applyImport(jobId: number) {
   const { series, footer } = JSON.parse(job.payload) as { series: ParsedSeries[]; footer: string[] };
   let newSeries = 0, newPrices = 0, changed = 0;
   for (const ps of series) {
-    const ex = await db.productSeries.findFirst({ where: { supplierId: job.supplierId, name: ps.name, modelRange: ps.modelRange }, include: { prices: true, models: true, fullWidths: true } });
+    const ex = await db.productSeries.findFirst({ where: { supplierId: job.supplierId, name: ps.name, modelRange: ps.modelRange }, include: { prices: true, fullWidths: true } });
     if (!ex) {
       await db.productSeries.create({
         data: {
           supplierId: job.supplierId, name: ps.name, category: ps.category, modelRange: ps.modelRange, pricingUnit: ps.pricingUnit,
           minWidth: ps.minWidth, metersPerRoll: ps.metersPerRoll ?? (ps.pricingUnit === "米" ? 100 : null), notes: ps.notes.join("\n") || null,
-          models: { create: ps.models.map((code) => ({ code })) }, prices: { create: ps.prices }, fullWidths: { create: ps.fullWidths },
+          prices: { create: ps.prices }, fullWidths: { create: ps.fullWidths },
         },
       });
       newSeries++;
@@ -292,8 +245,6 @@ export async function applyImport(jobId: number) {
         changed++;
       }
     }
-    const add = ps.models.filter((c) => !ex.models.some((m) => m.code === c));
-    if (add.length) await db.productModel.createMany({ data: add.map((code) => ({ seriesId: ex.id, code })) });
     for (const fw of ps.fullWidths) {
       const o = ex.fullWidths.find((x) => eq(x.thickness, fw.thickness));
       if (o) await db.fullWidthPrice.update({ where: { id: o.id }, data: { pricePerSqm: fw.pricePerSqm } });
