@@ -45,13 +45,13 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
           <thead><tr><th>日期</th><th>{isC ? "客户" : "供应商"}</th><th className="text-right">金额</th><th>方式</th><th>对应对账单</th><th>备注</th><th></th></tr></thead>
           <tbody>
             {list.map((p) => {
-              const cands = openSt.filter((s) => (isC ? s.customerId === p.customerId : s.supplierId === p.supplierId) && s.amount - paidOf(s) > 0.005);
+              const cands = openSt.filter((s) => (isC ? s.customerId === p.customerId : s.supplierId === p.supplierId) && Number(s.amount) - paidOf(s) > 0.005);
               return (
                 <tr key={p.id}>
                   <td>{fmtDate(p.date)}</td><td>{nm(p)}</td><td className="text-right">{fmtNum(p.amount)}</td><td>{p.method}</td>
                   <td>{p.statement ? <Link href={`/finance/statements/${p.statement.id}`} className="link">{p.statement.no}</Link> : (
                     <div className="flex items-center gap-1"><span className="badge b-yel">预{word}未对应</span>
-                      {cands.length > 0 && <form action={allocatePayment.bind(null, p.id)} className="flex gap-1"><input type="hidden" name="back" value={back} /><select name="statementId" className="input py-0.5 text-xs">{cands.map((s) => <option key={s.id} value={s.id}>{s.no}（未{word} {fmtNum(s.amount - paidOf(s))}）</option>)}</select><button className="btn btn-sm">对应</button></form>}
+                      {cands.length > 0 && <form action={allocatePayment.bind(null, p.id)} className="flex gap-1"><input type="hidden" name="back" value={back} /><select name="statementId" className="input py-0.5 text-xs">{cands.map((s) => <option key={s.id} value={s.id}>{s.no}（未{word} {fmtNum(Number(s.amount) - paidOf(s))}）</option>)}</select><button className="btn btn-sm">对应</button></form>}
                     </div>)}</td>
                   <td className="sub">{p.note}</td>
                   <td><form action={deletePayment.bind(null, p.id, back)}><ConfirmButton className="text-xs text-red-500" message={`删除这笔${word}款？`}>删除</ConfirmButton></form></td>

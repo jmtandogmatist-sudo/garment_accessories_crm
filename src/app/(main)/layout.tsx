@@ -15,10 +15,14 @@ export default async function MainLayout({ children }: { children: React.ReactNo
   // 首次登录 / 密码被重置：先改密码
   if (u.mustChangePassword && path !== "/account/password") redirect("/account/password?first=1");
   const mine = (await cachedReminders()).filter((r) => r.ownerIds.includes(u.id));
+  const environment = process.env.CRM_ENVIRONMENT;
   return (
     <div className="min-h-screen">
       <Nav userName={u.name} roles={u.roles} isAdmin={u.isAdmin} canSeeCost={u.canSeeCost} logout={logout} reminders={mine.length} urgent={mine.filter((r) => r.level === "red").length} />
-      <main className="md:pl-52"><div className="mx-auto max-w-[1200px] p-4 md:p-6">{children}</div></main>
+      <main className="md:pl-52"><div className="mx-auto max-w-[1200px] p-4 md:p-6">
+        {environment === "acceptance" || environment === "regression" ? <p className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">{environment === "acceptance" ? "验收环境" : "回归测试环境"} · 模拟业务数据</p> : null}
+        {children}
+      </div></main>
     </div>
   );
 }

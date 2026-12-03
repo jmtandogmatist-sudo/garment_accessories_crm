@@ -19,11 +19,11 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
   const rows = await Promise.all(parties.map(async (p) => {
     const cand = isC ? await customerCandidates(p.id, far, now) : await supplierCandidates(p.id, far, now);
     const sts = statements.filter((st) => (isC ? st.customerId : st.supplierId) === p.id);
-    const drafting = sts.filter((st) => st.status === "草稿").reduce((a, st) => a + st.amount, 0);
+    const drafting = sts.filter((st) => st.status === "草稿").reduce((a, st) => a + Number(st.amount), 0);
     const open = sts.filter((st) => st.status !== "草稿");
-    const outstanding = open.reduce((a, st) => a + st.amount - paidOf(st), 0);
-    const overdue = open.filter((st) => st.dueDate && dayDiff(st.dueDate, now) < 0).reduce((a, st) => a + Math.max(0, st.amount - paidOf(st)), 0);
-    const pre = prepay.filter((x) => (isC ? x.customerId : x.supplierId) === p.id).reduce((a, x) => a + x.amount, 0);
+    const outstanding = open.reduce((a, st) => a + Number(st.amount) - paidOf(st), 0);
+    const overdue = open.filter((st) => st.dueDate && dayDiff(st.dueDate, now) < 0).reduce((a, st) => a + Math.max(0, Number(st.amount) - paidOf(st)), 0);
+    const pre = prepay.filter((x) => (isC ? x.customerId : x.supplierId) === p.id).reduce((a, x) => a + Number(x.amount), 0);
     return { p, unbilled: r2(cand.reduce((a, c) => a + c.amount, 0)), unbilledN: cand.length, drafting: r2(drafting), outstanding: r2(outstanding), overdue: r2(overdue), pre: r2(pre), warn: cand.some((c) => c.warn) };
   }));
   const sum = (k: "unbilled" | "outstanding" | "overdue" | "pre") => r2(rows.reduce((a, r) => a + r[k], 0));

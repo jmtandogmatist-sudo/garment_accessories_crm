@@ -7,6 +7,7 @@ import { fmtDateFull } from "@/lib/dates";
 import { fmtNum, spec } from "@/lib/orders";
 import PrintButton from "@/components/PrintButton";
 import { parseId } from "@/lib/params";
+import { sampleEnvironmentLabel } from "@/lib/environment";
 
 export default async function DeliveryNote({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ s?: string }> }) {
   await requireUser();
@@ -22,6 +23,7 @@ export default async function DeliveryNote({ params, searchParams }: { params: P
       <div className="mx-auto max-w-3xl bg-white p-8 text-[13px] shadow print:shadow-none">
         <div className="text-center text-lg font-semibold">{COMPANY.name}</div>
         <div className="mb-4 text-center text-base">送 货 单</div>
+        {sampleEnvironmentLabel() && <p className="mb-2 text-center font-bold text-amber-900">{sampleEnvironmentLabel()} · 模拟单据</p>}
         <div className="mb-3 grid grid-cols-2 gap-1">
           <div>收货单位：{o.factory?.name ?? "—"}</div><div>送货日期：{fmtDateFull(s.shipDate)}</div>
           <div>收货地址：{o.factory?.address ?? "—"}</div><div>订单号：{o.no}（第 {s.batchNo} 批）</div>

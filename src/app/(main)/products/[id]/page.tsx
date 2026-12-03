@@ -33,7 +33,7 @@ export default async function SeriesPage({ params, searchParams }: { params: Pro
   const perMeter = s.pricingUnit === "米";
   // 系列现有含税 / 不含税比例，作为批量生成的默认税率
   const pairs = s.prices.filter((p) => p.priceNoTax);
-  const ratio = pairs.length ? pairs.reduce((a, p) => a + p.priceTax / (p.priceNoTax as number), 0) / pairs.length : 1.06;
+  const ratio = pairs.length ? pairs.reduce((a, p) => a + Number(p.priceTax) / Number(p.priceNoTax), 0) / pairs.length : 1.06;
   const defaultRate = Math.round((ratio - 1) * 1000) / 10;
 
   return (
@@ -91,15 +91,15 @@ export default async function SeriesPage({ params, searchParams }: { params: Pro
                       <>
                         <td>
                           <form action={updatePrice.bind(null, p.id)} className="flex items-center gap-2">
-                            <input name="priceTax" type="number" step="0.001" className="input w-28" defaultValue={p.priceTax} />
-                            <input name="priceNoTax" type="number" step="0.001" className="input w-28" defaultValue={p.priceNoTax ?? ""} placeholder="—" />
+                            <input name="priceTax" type="number" step="0.001" className="input w-28" defaultValue={p.priceTax.toString()} />
+                            <input name="priceNoTax" type="number" step="0.001" className="input w-28" defaultValue={p.priceNoTax?.toString() ?? ""} placeholder="—" />
                             <span className="sub w-28">{fmtDateTime(p.updatedAt)}</span>
                             <button className="btn btn-sm">保存</button>
                           </form>
                         </td>
                         <td className="w-16"><form action={deletePrice.bind(null, p.id)}><ConfirmButton className="text-xs text-red-500" message={`删除 ${t}mm${p.width ? ` × ${p.width}mm` : ""} 这条价格？`}>删除</ConfirmButton></form></td>
                       </>
-                    ) : <td>{round(p.priceTax * s.defaultMarkup)}</td>}
+                    ) : <td>{round(Number(p.priceTax) * s.defaultMarkup)}</td>}
                   </tr>
                 ))}
               </tbody>
@@ -142,7 +142,7 @@ export default async function SeriesPage({ params, searchParams }: { params: Pro
           {s.fullWidths.length ? (
             <ul className="space-y-1 text-[13px]">{s.fullWidths.map((f) => (
               <li key={f.id} className="flex items-center justify-between">
-                <span>{f.thickness}mm 整幅 {f.pricePerSqm} 元/㎡ → 每毫米宽 {round(f.pricePerSqm / 1000, 4)} 元/米</span>
+                <span>{f.thickness}mm 整幅 {f.pricePerSqm.toString()} 元/㎡ → 每毫米宽 {round(Number(f.pricePerSqm) / 1000, 4)} 元/米</span>
                 {u.canSeeCost && <form action={deleteFullWidth.bind(null, f.id)}><button className="text-xs text-red-500">删除</button></form>}
               </li>
             ))}</ul>
@@ -172,7 +172,7 @@ export default async function SeriesPage({ params, searchParams }: { params: Pro
           <h3 className="card-title">调价记录（最近 20 条）</h3>
           <ul className="space-y-1 text-[13px]">
             {changes.map((c) => (
-              <li key={c.id}><span className="sub mr-2">{fmtDateTime(c.createdAt)}</span>{c.user.name}：{c.priceEntry.thickness}×{c.priceEntry.width ?? "整幅"} 含税 {c.oldPriceTax} → <b>{c.newPriceTax}</b>{c.oldPriceNoTax != null || c.newPriceNoTax != null ? `，不含税 ${c.oldPriceNoTax ?? "—"} → ${c.newPriceNoTax ?? "—"}` : ""}</li>
+              <li key={c.id}><span className="sub mr-2">{fmtDateTime(c.createdAt)}</span>{c.user.name}：{c.priceEntry.thickness}×{c.priceEntry.width ?? "整幅"} 含税 {c.oldPriceTax.toString()} → <b>{c.newPriceTax.toString()}</b>{c.oldPriceNoTax != null || c.newPriceNoTax != null ? `，不含税 ${c.oldPriceNoTax ?? "—"} → ${c.newPriceNoTax ?? "—"}` : ""}</li>
             ))}
           </ul>
         </div>

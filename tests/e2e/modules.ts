@@ -6,4 +6,6 @@ import { runFinance } from "./f-finance";
 import { runPhase1 } from "./g-phase1";
 import { runPhase2 } from "./h-phase2";
 
-export const modules: [string, () => Promise<void>][] = [["b", runMaster], ["c", runOrders], ["d", runInventory], ["e", runLab], ["f", runFinance], ["g", runPhase1], ["h", runPhase2]];
+import { runOperational } from "./i-operational";
+
+export const modules: [string, () => Promise<void>][] = [["b", runMaster], ["c", runOrders], ["d", runInventory], ["e", runLab], ["f", runFinance], ["g", runPhase1], ["h", runPhase2], ["i", runOperational]];

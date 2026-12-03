@@ -12,15 +12,15 @@ datasource db {
 // ========== 基础资料 ==========
 
 model User {
-  id           Int      @id @default(autoincrement())
-  name         String
-  phone        String   @unique
-  passwordHash String
-  roles        String // 逗号分隔：老板,业务,跟单,实验,财务,仓库
-  active       Boolean  @default(true)
-  mustChangePassword Boolean @default(false) // 新账号 / 重置密码后，首次登录必须改密码
+  id                 Int       @id @default(autoincrement())
+  name               String
+  phone              String    @unique
+  passwordHash       String
+  roles              String // 逗号分隔：老板,业务,跟单,实验,财务,仓库
+  active             Boolean   @default(true)
+  mustChangePassword Boolean   @default(false) // 新账号 / 重置密码后，首次登录必须改密码
   passwordChangedAt  DateTime?
-  createdAt    DateTime @default(now())
+  createdAt          DateTime  @default(now())
 
   salesOrders    Order[]       @relation("sales")
   followerOrders Order[]       @relation("follower")
@@ -30,16 +30,16 @@ model User {
 }
 
 model Customer {
-  id           Int      @id @default(autoincrement())
-  name         String
-  settlement   String   @default("月结") // 月结 / 按单结 / 预付
-  termDays     Int?
-  taxIncluded  Boolean  @default(true)
-  invoiceInfo  String?
-  note         String?
-  salesId      Int?
-  sales        User?    @relation(fields: [salesId], references: [id])
-  createdAt    DateTime @default(now())
+  id          Int      @id @default(autoincrement())
+  name        String
+  settlement  String   @default("月结") // 月结 / 按单结 / 预付
+  termDays    Int?
+  taxIncluded Boolean  @default(true)
+  invoiceInfo String?
+  note        String?
+  salesId     Int?
+  sales       User?    @relation(fields: [salesId], references: [id])
+  createdAt   DateTime @default(now())
 
   contacts    CustomerContact[]
   factories   CustomerFactory[]
@@ -122,8 +122,8 @@ model PriceEntry {
   thickness  Float
   width      Float? // mm；整幅产品为空
   widthLabel String? // 幅宽说明，如 1000mm/1400mm
-  priceTax   Float
-  priceNoTax Float?
+  priceTax   Decimal       @db.Decimal(18, 6)
+  priceNoTax Decimal?      @db.Decimal(18, 6)
   updatedAt  DateTime      @updatedAt
   changes    PriceChange[]
 }
@@ -133,17 +133,17 @@ model FullWidthPrice {
   seriesId    Int
   series      ProductSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
   thickness   Float
-  pricePerSqm Float
+  pricePerSqm Decimal       @db.Decimal(18, 6)
 }
 
 model PriceChange {
   id            Int        @id @default(autoincrement())
   priceEntryId  Int
   priceEntry    PriceEntry @relation(fields: [priceEntryId], references: [id], onDelete: Cascade)
-  oldPriceTax   Float
-  newPriceTax   Float
-  oldPriceNoTax Float?
-  newPriceNoTax Float?
+  oldPriceTax   Decimal    @db.Decimal(18, 6)
+  newPriceTax   Decimal    @db.Decimal(18, 6)
+  oldPriceNoTax Decimal?   @db.Decimal(18, 6)
+  newPriceNoTax Decimal?   @db.Decimal(18, 6)
   userId        Int
   user          User       @relation(fields: [userId], references: [id])
   createdAt     DateTime   @default(now())
@@ -162,43 +162,44 @@ model CustomerMarkup {
 // ========== 实验与方案 ==========
 
 model TestItem {
-  id       Int     @id @default(autoincrement())
+  id       Int              @id @default(autoincrement())
   category String
   name     String
   standard String?
   unit     String?
-  active   Boolean @default(true)
-  sort     Int     @default(0)
+  active   Boolean          @default(true)
+  sort     Int              @default(0)
   tests    ExperimentTest[]
 }
 
 model Experiment {
-  id          Int       @id @default(autoincrement())
-  no          String    @unique
-  customerId  Int
-  customer    Customer  @relation(fields: [customerId], references: [id])
-  styleNo     String?
-  fabric      String
-  requirement String?
-  modelCode   String
-  thickness   Float?
-  width       Float?
-  color       String?
-  temperature String? // 压烫温度
-  pressTime   String?
-  pressure    String?
-  equipment   String?
-  executor    String    @default("北京衣凡达服装贸易有限公司") // 本公司 / 供应商 / 第三方检测
-  tester      String?
-  testDate    DateTime  @default(now())
-  conclusion  String    @default("进行中") // 进行中 / 通过 / 不通过
+  id                 Int      @id @default(autoincrement())
+  no                 String   @unique
+  customerId         Int
+  customer           Customer @relation(fields: [customerId], references: [id])
+  styleNo            String?
+  fabric             String
+  requirement        String?
+  modelCode          String
+  thickness          Float?
+  width              Float?
+  color              String?
+  temperature        String? // 压烫温度
+  pressTime          String?
+  pressure           String?
+  equipment          String?
+  executor           String   @default("北京衣凡达服装贸易有限公司") // 本公司 / 供应商 / 第三方检测
+  tester             String?
+  testDate           DateTime @default(now())
+  conclusion         String   @default("进行中") // 进行中 / 通过 / 不通过
+  process            Json?
   // 工厂实际条件（出问题时填写）
   factoryTemperature String?
   factoryPressTime   String?
   factoryPressure    String?
   factoryFabricNote  String?
-  note        String?
-  createdAt   DateTime  @default(now())
+  note               String?
+  createdAt          DateTime @default(now())
 
   tests   ExperimentTest[]
   schemes Scheme[]
@@ -216,73 +217,80 @@ model ExperimentTest {
 }
 
 model Scheme {
-  id           Int         @id @default(autoincrement())
-  code         String      @unique
-  customerId   Int
-  customer     Customer    @relation(fields: [customerId], references: [id])
-  experimentId Int?
-  experiment   Experiment? @relation(fields: [experimentId], references: [id])
-  fabric       String
-  modelCode    String
-  thickness    Float?
-  width        Float?
-  color        String?
-  params       String?
-  active       Boolean     @default(true)
-  createdAt    DateTime    @default(now())
-  orderItems   OrderItem[]
+  id              Int         @id @default(autoincrement())
+  code            String      @unique
+  customerId      Int
+  customer        Customer    @relation(fields: [customerId], references: [id])
+  experimentId    Int?
+  experiment      Experiment? @relation(fields: [experimentId], references: [id])
+  fabric          String
+  modelCode       String
+  thickness       Float?
+  width           Float?
+  color           String?
+  params          String?
+  version         Int         @default(1)
+  processSnapshot Json?
+  supersedesId    Int?        @unique
+  supersedes      Scheme?     @relation("SchemeVersion", fields: [supersedesId], references: [id])
+  successor       Scheme?     @relation("SchemeVersion")
+  active          Boolean     @default(true)
+  createdAt       DateTime    @default(now())
+  orderItems      OrderItem[]
 }
 
 // ========== 订单跟单 ==========
 
 model Order {
-  id          Int       @id @default(autoincrement())
-  no          String    @unique
-  kind        String    @default("普通") // 普通 / 补货 / 退换货
-  parentId    Int?
-  parent      Order?    @relation("children", fields: [parentId], references: [id])
-  children    Order[]   @relation("children")
-  customerId  Int
-  customer    Customer  @relation(fields: [customerId], references: [id])
-  factoryId   Int?
-  factory     Factory?  @relation(fields: [factoryId], references: [id])
-  supplierId  Int? // 指定供应商（选填）；不填则按产品所属供应商自动拆采购单
-  supplier    Supplier? @relation(fields: [supplierId], references: [id])
-  styleNo     String?
-  poNo        String?
-  salesId     Int?
-  sales       User?     @relation("sales", fields: [salesId], references: [id])
-  followerId  Int?
-  follower    User?     @relation("follower", fields: [followerId], references: [id])
-  receivedAt  DateTime  @default(now()) // 接单时间
-  madeAt      DateTime? // 制单时间
-  dueDate     DateTime
-  shipMode    String    @default("供应商直发") // 供应商直发 / 经我方仓库
-  settlement  String    @default("月结")
-  taxIncluded Boolean   @default(true)
-  status      String    @default("已接单")
+  id                Int       @id @default(autoincrement())
+  no                String    @unique
+  kind              String    @default("普通") // 普通 / 补货 / 退换货
+  parentId          Int?
+  parent            Order?    @relation("children", fields: [parentId], references: [id])
+  children          Order[]   @relation("children")
+  customerId        Int
+  customer          Customer  @relation(fields: [customerId], references: [id])
+  factoryId         Int?
+  factory           Factory?  @relation(fields: [factoryId], references: [id])
+  supplierId        Int? // 指定供应商（选填）；不填则按产品所属供应商自动拆采购单
+  supplier          Supplier? @relation(fields: [supplierId], references: [id])
+  styleNo           String?
+  poNo              String?
+  salesId           Int?
+  sales             User?     @relation("sales", fields: [salesId], references: [id])
+  followerId        Int?
+  follower          User?     @relation("follower", fields: [followerId], references: [id])
+  receivedAt        DateTime  @default(now()) // 接单时间
+  madeAt            DateTime? // 制单时间
+  dueDate           DateTime
+  shipMode          String    @default("供应商直发") // 供应商直发 / 经我方仓库
+  settlement        String    @default("月结")
+  taxIncluded       Boolean   @default(true)
+  status            String    @default("已接单")
   // 已接单 / 已制单 / 待客户确认 / 已确认 / 已下采购 / 部分发货 / 全部发货 / 已完成 / 已取消
-  note        String?
+  note              String?
   // 客户确认
-  confirmSentAt DateTime?
-  confirmedAt   DateTime?
-  confirmedBy   String?
-  confirmNote   String?
+  confirmSentAt     DateTime?
+  confirmedAt       DateTime?
+  confirmedBy       String?
+  confirmNote       String?
   // 退换货
   returnReason      String?
   returnHandling    String?
   returnResponsible String?
   returnReceivedAt  DateTime? // 收到退货时间
   returnDisposition String? // 退回货物处理：入我方仓库 / 退回供应商 / 报废
-  refundAmount      Float? // 退款 / 冲账 / 补差金额
+  refundAmount      Decimal?  @db.Decimal(15, 2) // 退款 / 冲账 / 补差金额
   refundNote        String?
-  createdAt   DateTime  @default(now())
+  createdAt         DateTime  @default(now())
 
-  items        OrderItem[]
-  purchases    PurchaseOrder[]
-  shipments    Shipment[]
-  followUps    FollowUp[]
-  reservations StockReservation[]
+  items         OrderItem[]
+  purchases     PurchaseOrder[]
+  shipments     Shipment[]
+  deliveryPlans DeliveryPlan[]
+  confirmations OrderConfirmation[]
+  followUps     FollowUp[]
+  reservations  StockReservation[]
 
   @@index([status, dueDate])
   @@index([customerId])
@@ -294,76 +302,129 @@ model Order {
 }
 
 model OrderItem {
-  id             Int       @id @default(autoincrement())
-  orderId        Int
-  order          Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  seriesId       Int?
-  modelCode      String
-  productName    String?
-  thickness      Float?
-  width          Float?
-  color          String?
-  qty            Float
-  unit           String    @default("米") // 米 / 盘 / 平方米
-  meters         Float?
-  listPrice      Float? // 下单时的价格表价（快照）
-  markup         Float?
-  suggestedPrice Float?
-  price          Float // 成交价
-  amount         Float
-  schemeId       Int?
-  scheme         Scheme?   @relation(fields: [schemeId], references: [id])
-  mismatchReason String?
-  receivedQty    Float     @default(0) // 退换货单：已收到的退货数量
-  sort           Int       @default(0)
+  id               Int          @id @default(autoincrement())
+  orderId          Int
+  order            Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  seriesId         Int?
+  productSpecId    Int?
+  productSpec      ProductSpec? @relation(fields: [productSpecId], references: [id], onDelete: Restrict)
+  customerAlias    String?
+  substituteFor    String?
+  substitutionNote String?
+  modelCode        String
+  productName      String?
+  thickness        Float?
+  width            Float?
+  color            String?
+  qty              Float
+  unit             String       @default("米") // 米 / 盘 / 平方米
+  meters           Float?
+  listPrice        Decimal?     @db.Decimal(18, 6) // 下单时的价格表价（快照）
+  markup           Float?
+  suggestedPrice   Decimal?     @db.Decimal(18, 6)
+  price            Decimal      @db.Decimal(18, 6) // 成交价
+  amount           Decimal      @db.Decimal(15, 2)
+  schemeId         Int?
+  scheme           Scheme?      @relation(fields: [schemeId], references: [id])
+  mismatchReason   String?
+  receivedQty      Float        @default(0) // 退换货单：已收到的退货数量
+  sort             Int          @default(0)
 
   shipmentItems ShipmentItem[]
   purchaseItems PurchaseItem[]
   reservations  StockReservation[]
+  deliveryPlans DeliveryPlanItem[]
 
   @@index([orderId])
   @@index([modelCode])
 }
 
 model PurchaseOrder {
-  id         Int       @id @default(autoincrement())
-  no         String    @unique
+  id         Int            @id @default(autoincrement())
+  no         String         @unique
   orderId    Int
-  order      Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order      Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
   supplierId Int
-  supplier   Supplier  @relation(fields: [supplierId], references: [id])
-  status     String    @default("已下单") // 已下单 / 部分到货 / 已到货 / 已作废
+  supplier   Supplier       @relation(fields: [supplierId], references: [id])
+  status     String         @default("已下单") // 已下单 / 部分到货 / 已到货 / 已作废
   arrivedAt  DateTime?
   note       String?
-  createdAt  DateTime  @default(now())
+  createdAt  DateTime       @default(now())
   items      PurchaseItem[]
 }
 
 model PurchaseItem {
-  id          Int           @id @default(autoincrement())
-  purchaseId  Int
-  purchase    PurchaseOrder @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
-  orderItemId Int?
-  orderItem   OrderItem?    @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
-  modelCode   String
-  spec        String?
+  id            Int               @id @default(autoincrement())
+  purchaseId    Int
+  purchase      PurchaseOrder     @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  orderItemId   Int?
+  orderItem     OrderItem?        @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
+  modelCode     String
+  spec          String?
+  supplierAlias String?
+  qty           Float
+  unit          String
+  unitCost      Decimal?          @db.Decimal(18, 6)
+  arrivedQty    Float             @default(0)
+  receipts      PurchaseReceipt[]
+}
+
+model PurchaseReceipt {
+  id               Int          @id @default(autoincrement())
+  purchaseItemId   Int
+  purchaseItem     PurchaseItem @relation(fields: [purchaseItemId], references: [id], onDelete: Cascade)
+  receivedOn       DateTime
+  qty              Float
+  supplierLot      String?
+  inspectionStatus String       @default("免检")
+  inspectedAt      DateTime?
+  inspectorId      Int?
+  inspectionNote   String?
+  moves            StockMove[]
+
+  statementLines StatementLine[]
+
+  @@index([purchaseItemId, supplierLot])
+}
+
+model DeliveryPlan {
+  id       Int                @id @default(autoincrement())
+  orderId  Int
+  order    Order              @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  dueDate  DateTime
+  note     String?
+  items    DeliveryPlanItem[]
+  shipment Shipment?
+
+  @@index([orderId, dueDate])
+}
+
+model DeliveryPlanItem {
+  planId      Int
+  plan        DeliveryPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  orderItemId Int
+  orderItem   OrderItem    @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
   qty         Float
-  unit        String
-  unitCost    Float?
-  arrivedQty  Float         @default(0)
+
+  @@id([planId, orderItemId])
+  @@index([orderItemId])
 }
 
 model Shipment {
-  id         Int       @id @default(autoincrement())
+  id         Int            @id @default(autoincrement())
   orderId    Int
-  order      Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order      Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
   batchNo    Int
   shipDate   DateTime
   carrier    String?
   trackingNo String?
-  signed     Boolean   @default(false)
+  signed     Boolean        @default(false)
+  signedAt   DateTime?
+  signedBy   String?
+  planId     Int?           @unique
+  plan       DeliveryPlan?  @relation(fields: [planId], references: [id], onDelete: SetNull)
   note       String?
-  createdAt  DateTime  @default(now())
+  createdAt  DateTime       @default(now())
   items      ShipmentItem[]
 }
 
@@ -374,6 +435,86 @@ model ShipmentItem {
   orderItemId Int
   orderItem   OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
   qty         Float
+  supplierLot String?
+}
+
+model OrderConfirmation {
+  id          Int       @id @default(autoincrement())
+  orderId     Int
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  version     Int
+  sentAt      DateTime
+  snapshot    Json
+  confirmedAt DateTime?
+  confirmedBy String?
+  confirmNote String?
+  channel     String?
+
+  @@unique([orderId, version])
+  @@unique([orderId, sentAt])
+}
+
+model ProductSpec {
+  id            Int            @id @default(autoincrement())
+  code          String         @unique
+  modelCode     String
+  seriesId      Int?
+  thickness     Float?
+  width         Float?
+  color         String?
+  unit          String
+  metersPerRoll Float?
+  substituteId  Int?
+  substitute    ProductSpec?   @relation("SpecSubstitute", fields: [substituteId], references: [id])
+  replaces      ProductSpec[]  @relation("SpecSubstitute")
+  useConditions String?
+  active        Boolean        @default(true)
+  aliases       ProductAlias[]
+  orderItems    OrderItem[]
+}
+
+model ProductAlias {
+  id        Int         @id @default(autoincrement())
+  specId    Int
+  spec      ProductSpec @relation(fields: [specId], references: [id], onDelete: Cascade)
+  partyType String
+  partyId   Int
+  alias     String
+  key       String
+
+  @@unique([partyType, partyId, key])
+}
+
+model WorkTask {
+  id         Int             @id @default(autoincrement())
+  sourceKey  String
+  sourceType String
+  sourceId   Int?
+  title      String
+  sourceHref String
+  ownerId    Int
+  assignedBy Int
+  dueDate    DateTime
+  status     String          @default("待处理")
+  result     String?
+  verifiedBy Int?
+  verifiedAt DateTime?
+  createdAt  DateTime        @default(now())
+  events     WorkTaskEvent[]
+
+  @@index([sourceKey, status])
+  @@index([ownerId, status, dueDate])
+}
+
+model WorkTaskEvent {
+  id        Int      @id @default(autoincrement())
+  taskId    Int
+  task      WorkTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId    Int
+  note      String
+  createdAt DateTime @default(now())
+
+  @@index([taskId, createdAt])
 }
 
 model FollowUp {
@@ -389,13 +530,13 @@ model FollowUp {
 
 // 报价单导入：先解析、预览，确认后再写入
 model ImportJob {
-  id         Int      @id @default(autoincrement())
+  id         Int       @id @default(autoincrement())
   supplierId Int
   fileName   String
   payload    String // 解析结果 JSON
   appliedAt  DateTime?
   userId     Int
-  createdAt  DateTime @default(now())
+  createdAt  DateTime  @default(now())
 }
 
 // ========== 附件 ==========
@@ -418,26 +559,26 @@ model Attachment {
 
 // ========== 生产问题 ==========
 model Issue {
-  id            Int       @id @default(autoincrement())
-  no            String    @unique
-  title         String
-  status        String    @default("待处理") // 待处理 / 处理中 / 待验证 / 已解决 / 已关闭
-  severity      String    @default("一般") // 一般 / 严重 / 紧急
-  problemType   String // 开胶 / 起泡 / 渗胶透胶 / 皱缩 / 水洗后脱落 / 压烫不牢 / 色差 / 其他
-  description   String
-  customerId    Int
-  factoryId     Int?
-  orderId       Int?
-  shipmentId    Int?
-  experimentId  Int?
-  schemeId      Int?
-  modelCode     String?
-  fabric        String?
-  qtyAffected   String? // 影响数量，如 "约 300 件"
-  reportedBy    String? // 谁反馈的，如 "工厂张师傅"
-  reportedAt    DateTime  @default(now())
-  ownerId       Int? // 负责处理的人
-  dueDate       DateTime? // 要求答复时间
+  id                 Int        @id @default(autoincrement())
+  no                 String     @unique
+  title              String
+  status             String     @default("待处理") // 待处理 / 处理中 / 待验证 / 已解决 / 已关闭
+  severity           String     @default("一般") // 一般 / 严重 / 紧急
+  problemType        String // 开胶 / 起泡 / 渗胶透胶 / 皱缩 / 水洗后脱落 / 压烫不牢 / 色差 / 其他
+  description        String
+  customerId         Int
+  factoryId          Int?
+  orderId            Int?
+  shipmentId         Int?
+  experimentId       Int?
+  schemeId           Int?
+  modelCode          String?
+  fabric             String?
+  qtyAffected        String? // 影响数量，如 "约 300 件"
+  reportedBy         String? // 谁反馈的，如 "工厂张师傅"
+  reportedAt         DateTime   @default(now())
+  ownerId            Int? // 负责处理的人
+  dueDate            DateTime? // 要求答复时间
   // 工厂实际条件
   factoryTemperature String?
   factoryPressTime   String?
@@ -445,16 +586,16 @@ model Issue {
   factoryEquipment   String?
   factoryFabricNote  String?
   // 分析与处理
-  causeCategory String? // 工艺参数 / 面料批次 / 胶条质量 / 操作 / 选型 / 其他
-  cause         String?
-  solution      String?
-  responsible   String? // 我方 / 客户 / 工厂 / 供应商
-  verifyResult  String?
-  costNote      String? // 损失 / 费用说明
-  solvedAt      DateTime?
-  inLibrary     Boolean   @default(true) // 解决后是否收入问题库
-  createdAt     DateTime  @default(now())
-  logs          IssueLog[]
+  causeCategory      String? // 工艺参数 / 面料批次 / 胶条质量 / 操作 / 选型 / 其他
+  cause              String?
+  solution           String?
+  responsible        String? // 我方 / 客户 / 工厂 / 供应商
+  verifyResult       String?
+  costNote           String? // 损失 / 费用说明
+  solvedAt           DateTime?
+  inLibrary          Boolean    @default(true) // 解决后是否收入问题库
+  createdAt          DateTime   @default(now())
+  logs               IssueLog[]
 
   @@index([customerId])
   @@index([orderId])
@@ -490,22 +631,22 @@ model ReminderLog {
 // ========== 对账结算 ==========
 // 对账单：客户（应收）或供应商（应付），按期间或按单汇总
 model Statement {
-  id          Int       @id @default(autoincrement())
-  no          String    @unique
+  id          Int             @id @default(autoincrement())
+  no          String          @unique
   partyType   String // customer / supplier
   customerId  Int?
   supplierId  Int?
   periodStart DateTime
   periodEnd   DateTime
-  status      String    @default("草稿") // 草稿 / 已发送 / 已确认 / 已作废
-  amount      Float     @default(0) // 合计（含调整）
+  status      String          @default("草稿") // 草稿 / 已发送 / 已确认 / 已作废
+  amount      Decimal         @default(0) @db.Decimal(15, 2) // 合计（含调整）
   dueDate     DateTime? // 应收 / 应付日期
   sentAt      DateTime?
   confirmedAt DateTime?
   confirmedBy String?
   note        String?
   userId      Int?
-  createdAt   DateTime  @default(now())
+  createdAt   DateTime        @default(now())
   lines       StatementLine[]
   invoices    Invoice[]
   payments    Payment[]
@@ -516,22 +657,25 @@ model Statement {
 }
 
 model StatementLine {
-  id             Int       @id @default(autoincrement())
-  statementId    Int
-  statement      Statement @relation(fields: [statementId], references: [id], onDelete: Cascade)
-  type           String // 发货 / 退货退款 / 到货 / 返点 / 运费 / 调整
-  date           DateTime
-  orderId        Int?
-  orderNo        String?
-  shipmentItemId Int? // 客户对账：哪一批发货的哪一行（每行只能对账一次）
-  purchaseItemId Int? // 供应商对账：哪张采购单的哪一行
-  description    String
-  qty            Float?
-  unit           String?
-  unitPrice      Float?
-  amount         Float
-  sort           Int       @default(0)
+  id                Int              @id @default(autoincrement())
+  statementId       Int
+  statement         Statement        @relation(fields: [statementId], references: [id], onDelete: Cascade)
+  type              String // 发货 / 退货退款 / 到货 / 返点 / 运费 / 调整
+  date              DateTime
+  orderId           Int?
+  orderNo           String?
+  shipmentItemId    Int? // 客户对账：哪一批发货的哪一行（每行只能对账一次）
+  purchaseItemId    Int? // 供应商对账：哪张采购单的哪一行
+  purchaseReceiptId Int?
+  purchaseReceipt   PurchaseReceipt? @relation(fields: [purchaseReceiptId], references: [id], onDelete: SetNull)
+  description       String
+  qty               Float?
+  unit              String?
+  unitPrice         Decimal?         @db.Decimal(18, 6)
+  amount            Decimal          @db.Decimal(15, 2)
+  sort              Int              @default(0)
 
+  @@index([purchaseReceiptId])
   @@index([shipmentItemId])
   @@index([purchaseItemId])
 }
@@ -547,7 +691,7 @@ model Invoice {
   invoiceNo   String
   kind        String     @default("增值税专用发票")
   date        DateTime
-  amount      Float
+  amount      Decimal    @db.Decimal(15, 2)
   note        String?
   userId      Int?
   createdAt   DateTime   @default(now())
@@ -562,7 +706,7 @@ model Payment {
   statementId Int? // 为空 = 预收 / 预付，还没对应到对账单
   statement   Statement? @relation(fields: [statementId], references: [id], onDelete: SetNull)
   date        DateTime
-  amount      Float
+  amount      Decimal    @db.Decimal(15, 2)
   method      String     @default("银行转账")
   note        String?
   userId      Int?
@@ -594,7 +738,7 @@ model Warehouse {
 
 // 出入库流水：库存现量 = 流水汇总。数量统一存基本单位（胶条按米，整幅按平方米）
 model StockMove {
-  id             Int       @id @default(autoincrement())
+  id             Int              @id @default(autoincrement())
   voucherNo      String // 出入库单号，同一次操作的多行共用
   type           String // 期初入库 / 采购入库 / 退货入库 / 其他入库 / 盘盈 / 调拨入 / 销售出库 / 退供应商 / 报废 / 样品领用 / 其他出库 / 盘亏 / 调拨出
   direction      String // in / out
@@ -607,9 +751,12 @@ model StockMove {
   color          String?
   unit           String // 米 / 平方米
   qty            Float // 正数，方向看 direction
-  batchNo        String    @default("") // 批次号（采购单号、供应商批号等）
+  batchNo        String           @default("") // 批次号（采购单号、供应商批号等）
+  supplierLot    String? // 供应商生产批号，独立于内部库存批次
   expiryDate     DateTime? // 保质期
-  unitCost       Float? // 入库成本（元 / 米或元 / ㎡）
+  unitCost       Decimal?         @db.Decimal(18, 6) // 入库成本（元 / 米或元 / ㎡）
+  receiptId      Int?
+  receipt        PurchaseReceipt? @relation(fields: [receiptId], references: [id], onDelete: SetNull)
   orderId        Int?
   orderNo        String?
   purchaseItemId Int?
@@ -618,7 +765,7 @@ model StockMove {
   customerId     Int?
   note           String?
   userId         Int?
-  createdAt      DateTime  @default(now())
+  createdAt      DateTime         @default(now())
 
   @@index([modelCode])
   @@index([warehouseId])
@@ -626,6 +773,8 @@ model StockMove {
   @@index([orderId])
   @@index([date, id])
   @@index([voucherNo])
+  @@index([supplierLot])
+  @@index([receiptId])
 }
 
 // 库存预留：订单点击"用库存备货"时锁定可用库存，发货核销，变更/取消释放
@@ -671,31 +820,31 @@ model SafetyStock {
 // 公开官网提交的选型、样品、报价、测试或生产问题需求。
 // 第一版只收集必要信息；后续可转客户、实验、问题或订单。
 model Inquiry {
-  id            Int       @id @default(autoincrement())
-  no            String    @unique
-  type          String
-  company       String
-  contact       String
-  phone         String
-  email         String?
-  fabric        String?
-  useCase       String?
-  requirements  String
-  existingModel String?
-  processInfo   String?
-  sourcePage    String    @default("/website")
-  productName   String? // 咨询时的公开产品名称
-  status        String    @default("新线索")
-  ownerId       Int? // 跟进负责人
-  ownerNote     String?
+  id             Int       @id @default(autoincrement())
+  no             String    @unique
+  type           String
+  company        String
+  contact        String
+  phone          String
+  email          String?
+  fabric         String?
+  useCase        String?
+  requirements   String
+  existingModel  String?
+  processInfo    String?
+  sourcePage     String    @default("/website")
+  productName    String? // 咨询时的公开产品名称
+  status         String    @default("新线索")
+  ownerId        Int? // 跟进负责人
+  ownerNote      String?
   nextFollowUpAt DateTime?
   // 线索转化关联（转客户 / 实验 / 生产问题 / 订单后回写）
-  customerId    Int?
-  experimentId  Int?
-  issueId       Int?
-  orderId       Int?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  customerId     Int?
+  experimentId   Int?
+  issueId        Int?
+  orderId        Int?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   @@index([status])
   @@index([ownerId])

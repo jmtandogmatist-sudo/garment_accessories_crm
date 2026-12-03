@@ -1,6 +1,7 @@
 import Image from "next/image";
 import { db } from "@/lib/db";
 import { verifyConfirmToken } from "@/lib/confirmToken";
+import { confirmationFields, confirmationView } from "@/lib/orderConfirmation";
 import { COMPANY } from "@/lib/company";
 import { fmtDateFull, fmtDateTime } from "@/lib/dates";
 import { fmtNum, spec } from "@/lib/orders";
@@ -38,45 +39,27 @@ export default async function PublicConfirmPage({
     return <InvalidCard title="确认链接无效或已过期" desc="该链接可能已超过 14 天有效期或地址不完整，请联系业务员重新发送确认链接。" />;
   }
 
-  const o = await db.order.findUnique({
+  const order = await db.order.findUnique({
     where: { id: parsed.oid },
-    select: {
-      id: true,
-      no: true,
-      status: true,
-      styleNo: true,
-      poNo: true,
-      dueDate: true,
-      shipMode: true,
-      settlement: true,
-      taxIncluded: true,
-      madeAt: true,
-      receivedAt: true,
-      confirmSentAt: true,
-      confirmedAt: true,
-      confirmedBy: true,
-      confirmNote: true,
-      customer: { select: { name: true, termDays: true } },
-      factory: { select: { name: true, contact: true, phone: true } },
-      sales: { select: { name: true } },
-      items: {
-        orderBy: { sort: "asc" },
-        select: { id: true, modelCode: true, thickness: true, width: true, color: true, qty: true, unit: true, meters: true, price: true, amount: true, mismatchReason: true },
-      },
-    },
+    select: confirmationFields,
   });
 
-  if (!o) return <InvalidCard title="未找到对应订单" desc="请联系业务员核实订单编号。" />;
-  const curVersion = o.confirmSentAt?.getTime() ?? 0;
+  if (!order) return <InvalidCard title="未找到对应订单" desc="请联系业务员核实订单编号。" />;
+  const curVersion = order.confirmSentAt?.getTime() ?? 0;
   if (curVersion !== parsed.v) {
     return <InvalidCard title="订单内容已变更，旧链接已自动作废" desc="业务员已修改该订单并重新制单，请通过最新确认单链接核对确认。" />;
   }
-  if (o.status === "已取消") {
-    return <InvalidCard title="该订单已取消" desc={`订单 ${o.no} 已取消，无需确认。如有疑问请联系业务员。`} />;
+  if (order.status === "已取消") {
+    return <InvalidCard title="该订单已取消" desc={`订单 ${order.no} 已取消，无需确认。如有疑问请联系业务员。`} />;
   }
 
-  const total = o.items.reduce((a, it) => a + it.amount, 0);
-  const notes = o.items.filter((it) => it.mismatchReason).map((it) => `${it.modelCode}：${it.mismatchReason}，请核对`);
+  const archive = order.confirmSentAt && await db.orderConfirmation.findUnique({
+    where: { orderId_sentAt: { orderId: order.id, sentAt: order.confirmSentAt } },
+  });
+  const o = confirmationView(order, archive?.snapshot);
+  const company = o.company;
+  const total = o.total;
+  const notes = o.items.filter((it) => it.mismatchReason).map((it) => `${it.customerAlias ? `${it.modelCode} / ${it.customerAlias}` : it.modelCode}：${it.mismatchReason}，请核对`);
   const waiting = o.status === "待客户确认";
 
   return (
@@ -89,7 +72,7 @@ export default async function PublicConfirmPage({
               <Image src="/brand/yifanda-mark.svg" alt="" width={28} height={28} />
             </div>
             <div>
-              <div className="text-[15px] font-semibold text-[#12304A]">{COMPANY.name}</div>
+              <div className="text-[15px] font-semibold text-[#12304A]">{company.name}</div>
               <div className="text-xs text-slate-500">YIFANDA · SEAM SOLUTIONS · 在线订单确认</div>
             </div>
           </div>
@@ -151,15 +134,15 @@ export default async function PublicConfirmPage({
               <tbody>
                 {o.items.map((it) => (
                   <tr key={it.id}>
-                    <td className="text-[15px] font-bold text-[#12304A]">{it.modelCode}</td>
+                    <td className="text-[15px] font-bold text-[#12304A]">{it.customerAlias ? `${it.modelCode} / ${it.customerAlias}` : it.modelCode}</td>
                     <td className="font-medium">{spec(it)}</td>
                     <td>{it.color || "—"}</td>
                     <td className="text-right font-medium">
                       {fmtNum(it.qty)} {it.unit}
                       {it.unit === "盘" && <div className="sub">({fmtNum(it.meters)} 米)</div>}
                     </td>
-                    <td className="text-right">{it.price}</td>
-                    <td className="text-right font-semibold">{fmtNum(it.amount)}</td>
+                    <td className="text-right">{it.price.toString()}</td>
+                    <td className="text-right font-semibold">{fmtNum(Number(it.amount))}</td>
                   </tr>
                 ))}
               </tbody>
@@ -211,7 +194,7 @@ export default async function PublicConfirmPage({
         </div>
 
         <footer className="text-center text-xs text-slate-400">
-          业务联系人：{o.sales?.name ?? "客服团队"} · 电话：{COMPANY.phone} · 地址：{COMPANY.address}
+          业务联系人：{o.sales?.name ?? "客服团队"} · 电话：{company.phone} · 地址：{company.address}
         </footer>
       </div>
     </div>

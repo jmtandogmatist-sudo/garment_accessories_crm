@@ -28,8 +28,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   if (format === "xlsx") {
     const aoa: (string | number)[][] = [
       [`${COMPANY.name} 对账单`], [`对账单号：${st.no}`, "", `${isC ? "客户" : "供应商"}：${who?.name ?? ""}`], [`期间：${fmtDateFull(st.periodStart)} 至 ${fmtDateFull(st.periodEnd)}`, "", `状态：${st.status}`], [],
-      head, ...st.lines.map((l) => [fmtDateFull(l.date), l.type, l.orderNo ?? "", l.description, l.qty ?? "", l.unit ?? "", l.unitPrice ?? "", l.amount]),
-      [], ["", "", "", `合计（大写：${rmbUpper(st.amount)}）`, "", "", "", r2(st.amount)], ["", "", "", `已${isC ? "收" : "付"}`, "", "", "", paid], ["", "", "", `未${isC ? "收" : "付"}`, "", "", "", r2(st.amount - paid)],
+      head, ...st.lines.map((l) => [fmtDateFull(l.date), l.type, l.orderNo ?? "", l.description, l.qty ?? "", l.unit ?? "", l.unitPrice == null ? "" : Number(l.unitPrice), Number(l.amount)]),
+      [], ["", "", "", `合计（大写：${rmbUpper(st.amount)}）`, "", "", "", r2(st.amount)], ["", "", "", `已${isC ? "收" : "付"}`, "", "", "", paid], ["", "", "", `未${isC ? "收" : "付"}`, "", "", "", r2(Number(st.amount) - paid)],
     ];
     aoa[4] = ["日期", "类型", "订单号", "内容", "数量", "单位", "单价", "金额"];
     const ws = XLSX.utils.aoa_to_sheet(aoa);

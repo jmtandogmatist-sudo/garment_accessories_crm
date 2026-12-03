@@ -1,13 +1,15 @@
 "use server";
+import type { Prisma } from "@prisma/client";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireCost } from "@/lib/auth";
 import { addDays, dayKey, parseDay } from "@/lib/dates";
-import { customerCandidates, supplierCandidates, suggestRebate, r2, type Party } from "@/lib/finance";
+import { customerCandidates, supplierCandidates, suggestRebate, type Party } from "@/lib/finance";
 import { withLock } from "@/lib/mutex";
 import { lockKeys } from "@/lib/dbLock";
 import { nextCode, parseTailSeq } from "@/lib/seq";
+import { cents, sumMoney } from "@/lib/money";
 import { recordAudit } from "@/lib/audit";
 
 const s = (f: FormData, k: string) => {
@@ -21,6 +23,13 @@ const num = (f: FormData, k: string) => {
   return Number.isFinite(x) ? x : null;
 };
 
+function readAmount(f: FormData) {
+  const raw = s(f, "amount");
+  if (!raw || !/^-?\d{1,13}(?:\.\d{1,8})?$/.test(raw)) return null;
+  const amount = cents(raw);
+  return amount.abs().lt("10000000000000") ? amount : null;
+}
+
 async function guard(path: string, fn: () => Promise<void>) {
   try {
     await fn();
@@ -32,13 +41,13 @@ async function guard(path: string, fn: () => Promise<void>) {
   revalidatePath("/finance");
 }
 
-async function recalc(statementId: number) {
-  const lines = await db.statementLine.findMany({ where: { statementId } });
-  await db.statement.update({ where: { id: statementId }, data: { amount: r2(lines.reduce((a, l) => a + l.amount, 0)) } });
+async function recalc(statementId: number, tx: Prisma.TransactionClient) {
+  const lines = await tx.statementLine.findMany({ where: { statementId } });
+  await tx.statement.update({ where: { id: statementId }, data: { amount: sumMoney(lines.map((l) => l.amount)) } });
 }
 
-async function draft(id: number) {
-  const st = await db.statement.findUniqueOrThrow({ where: { id } });
+async function draft(id: number, tx: Prisma.TransactionClient) {
+  const st = await tx.statement.findUniqueOrThrow({ where: { id } });
   if (st.status !== "草稿") throw new Error(`对账单是"${st.status}"状态，要先"撤回修改"才能改明细`);
   return st;
 }
@@ -58,28 +67,31 @@ export async function createStatement(f: FormData) {
     const to = new Date(parseDay(end).getTime() + 86400000 - 1);
     if (from > to) throw new Error("开始日期不能晚于结束日期");
     const orderNos = (s(f, "orderNos") ?? "").split(/[\s,，、]+/).filter(Boolean);
-    const lines = party === "customer" ? await customerCandidates(partyId, from, to, orderNos) : await supplierCandidates(partyId, from, to);
-    if (!lines.length) throw new Error("这段时间没有还没对账的" + (party === "customer" ? "发货" : "到货") + "记录");
-    let due: Date;
-    if (party === "customer") {
-      const c = await db.customer.findUniqueOrThrow({ where: { id: partyId } });
-      due = addDays(parseDay(end), c.termDays ?? (c.settlement === "月结" ? 30 : 0));
-    } else due = addDays(parseDay(end), 30);
-    const ym = dayKey(parseDay(end)).slice(2, 7).replace("-", "");
-    const prefix = `ST-${party === "customer" ? "C" : "S"}${ym}-`;
-    const no = await nextCode(prefix, 2, async (t) => {
-      const last = await t.statement.findFirst({ where: { no: { startsWith: prefix } }, orderBy: { no: "desc" }, select: { no: true } });
-      return parseTailSeq(last?.no, prefix);
+    id = await db.$transaction(async tx => {
+      await lockKeys(tx, `statement-party:${party}:${partyId}`);
+      const lines = party === "customer" ? await customerCandidates(partyId, from, to, orderNos, tx) : await supplierCandidates(partyId, from, to, tx);
+      if (!lines.length) throw new Error("这段时间没有还没对账的" + (party === "customer" ? "发货" : "到货") + "记录");
+      let due: Date;
+      if (party === "customer") {
+        const c = await tx.customer.findUniqueOrThrow({ where: { id: partyId } });
+        due = addDays(parseDay(end), c.termDays ?? (c.settlement === "月结" ? 30 : 0));
+      } else due = addDays(parseDay(end), 30);
+      const ym = dayKey(parseDay(end)).slice(2, 7).replace("-", "");
+      const prefix = `ST-${party === "customer" ? "C" : "S"}${ym}-`;
+      const no = await nextCode(prefix, 2, async (t) => {
+        const last = await t.statement.findFirst({ where: { no: { startsWith: prefix } }, orderBy: { no: "desc" }, select: { no: true } });
+        return parseTailSeq(last?.no, prefix);
+      }, tx);
+      const st = await tx.statement.create({
+        data: {
+          no, partyType: party, customerId: party === "customer" ? partyId : null, supplierId: party === "supplier" ? partyId : null,
+          periodStart: from, periodEnd: to, dueDate: due, userId: u.id, note: orderNos.length ? `按单对账：${orderNos.join("、")}` : null,
+          amount: sumMoney(lines.map((l) => l.amount)),
+          lines: { create: lines.map((l, i) => ({ type: l.type, date: l.date, orderId: l.orderId, orderNo: l.orderNo, shipmentItemId: l.shipmentItemId, purchaseItemId: l.purchaseItemId, purchaseReceiptId: l.purchaseReceiptId, description: l.description, qty: l.qty, unit: l.unit, unitPrice: l.unitPrice, amount: l.amount, sort: i })) },
+        },
+      });
+      return st.id;
     });
-    const st = await db.statement.create({
-      data: {
-        no, partyType: party, customerId: party === "customer" ? partyId : null, supplierId: party === "supplier" ? partyId : null,
-        periodStart: from, periodEnd: to, dueDate: due, userId: u.id, note: orderNos.length ? `按单对账：${orderNos.join("、")}` : null,
-        amount: r2(lines.reduce((a, l) => a + l.amount, 0)),
-        lines: { create: lines.map((l, i) => ({ type: l.type, date: l.date, orderId: l.orderId, orderNo: l.orderNo, shipmentItemId: l.shipmentItemId, purchaseItemId: l.purchaseItemId, description: l.description, qty: l.qty, unit: l.unit, unitPrice: l.unitPrice, amount: l.amount, sort: i })) },
-      },
-    });
-    id = st.id;
   });
   redirect(`/finance/statements/${id}`);
 }
@@ -88,9 +100,12 @@ export async function removeLine(lineId: number) {
   const l = await db.statementLine.findUniqueOrThrow({ where: { id: lineId } });
   await guard(`/finance/statements/${l.statementId}`, async () => {
     await requireCost();
-    await draft(l.statementId);
-    await db.statementLine.delete({ where: { id: lineId } });
-    await recalc(l.statementId);
+    await db.$transaction(async tx => {
+      await lockKeys(tx, `statement:${l.statementId}`);
+      await draft(l.statementId, tx);
+      await tx.statementLine.delete({ where: { id: lineId } });
+      await recalc(l.statementId, tx);
+    });
   });
 }
 
@@ -98,13 +113,16 @@ export async function removeLine(lineId: number) {
 export async function addAdjustment(statementId: number, f: FormData) {
   await guard(`/finance/statements/${statementId}`, async () => {
     await requireCost();
-    await draft(statementId);
-    const amount = num(f, "amount");
-    const description = s(f, "description");
-    if (amount == null || amount === 0 || !description) throw new Error("请填写说明和金额（扣减填负数）");
-    const count = await db.statementLine.count({ where: { statementId } });
-    await db.statementLine.create({ data: { statementId, type: s(f, "type") ?? "调整", date: new Date(), description, amount: r2(amount), sort: count } });
-    await recalc(statementId);
+    await db.$transaction(async tx => {
+      await lockKeys(tx, `statement:${statementId}`);
+      await draft(statementId, tx);
+      const amount = readAmount(f);
+      const description = s(f, "description");
+      if (amount == null || amount.isZero() || !description) throw new Error("请填写说明和金额（扣减填负数）");
+      const count = await tx.statementLine.count({ where: { statementId } });
+      await tx.statementLine.create({ data: { statementId, type: s(f, "type") ?? "调整", date: new Date(), description, amount, sort: count } });
+      await recalc(statementId, tx);
+    });
   });
 }
 
@@ -112,17 +130,20 @@ export async function addAdjustment(statementId: number, f: FormData) {
 export async function addRebate(statementId: number) {
   await guard(`/finance/statements/${statementId}`, async () => {
     await requireCost();
-    const st = await draft(statementId);
-    if (st.partyType !== "supplier" || !st.supplierId) throw new Error("只有供应商对账单有返点");
-    const sup = await db.supplier.findUniqueOrThrow({ where: { id: st.supplierId } });
-    const lines = await db.statementLine.findMany({ where: { statementId } });
-    if (lines.some((l) => l.type === "返点")) throw new Error("已经有返点行了，要重算请先删掉");
-    const total = lines.filter((l) => l.type === "到货").reduce((a, l) => a + l.amount, 0);
-    const sug = suggestRebate(sup.rebateRule, total);
-    if (!sug) throw new Error("这个供应商没有设置返点规则，或规则格式识别不了，请手工加一行");
-    if (!sug.rebate) throw new Error(sug.text);
-    await db.statementLine.create({ data: { statementId, type: "返点", date: new Date(), description: `月度返点：${sug.text}`, amount: -sug.rebate, sort: lines.length } });
-    await recalc(statementId);
+    await db.$transaction(async tx => {
+      await lockKeys(tx, `statement:${statementId}`);
+      const st = await draft(statementId, tx);
+      if (st.partyType !== "supplier" || !st.supplierId) throw new Error("只有供应商对账单有返点");
+      const sup = await tx.supplier.findUniqueOrThrow({ where: { id: st.supplierId } });
+      const lines = await tx.statementLine.findMany({ where: { statementId } });
+      if (lines.some((l) => l.type === "返点")) throw new Error("已经有返点行了，要重算请先删掉");
+      const total = Number(sumMoney(lines.filter((l) => l.type === "到货").map((l) => l.amount)));
+      const sug = suggestRebate(sup.rebateRule, total);
+      if (!sug) throw new Error("这个供应商没有设置返点规则，或规则格式识别不了，请手工加一行");
+      if (!sug.rebate) throw new Error(sug.text);
+      await tx.statementLine.create({ data: { statementId, type: "返点", date: new Date(), description: `月度返点：${sug.text}`, amount: -sug.rebate, sort: lines.length } });
+      await recalc(statementId, tx);
+    });
   });
 }
 
@@ -140,24 +161,27 @@ export async function updateStatementMeta(id: number, f: FormData) {
 export async function setStatementStatus(id: number, to: string, f: FormData) {
   await guard(`/finance/statements/${id}`, async () => {
     const u = await requireCost();
-    const st = await db.statement.findUniqueOrThrow({ where: { id }, include: { lines: true, payments: true, invoices: true } });
-    const ok: Record<string, string[]> = { 草稿: ["已发送", "已作废"], 已发送: ["已确认", "草稿", "已作废"], 已确认: ["草稿", "已作废"], 已作废: [] };
-    if (!ok[st.status]?.includes(to)) throw new Error(`"${st.status}"不能变成"${to}"`);
-    if (to === "已发送" && !st.lines.length) throw new Error("对账单没有明细");
-    if ((to === "草稿" || to === "已作废") && st.payments.length) throw new Error(`已经登记了${st.partyType === "customer" ? "收款" : "付款"}，不能${to === "草稿" ? "撤回修改" : "作废"}。请先删除收付款记录`);
-    if (to === "已作废" && st.invoices.length) throw new Error("已经登记了发票，不能作废。请先删除发票记录");
-    await db.statement.update({
-      where: { id },
-      data: {
-        status: to,
-        ...(to === "已发送" ? { sentAt: new Date() } : {}),
-        ...(to === "已确认" ? { confirmedAt: new Date(), confirmedBy: s(f, "confirmedBy") ?? "对方" } : {}),
-        ...(to === "草稿" ? { confirmedAt: null, confirmedBy: null } : {}),
-      },
+    await db.$transaction(async tx => {
+      await lockKeys(tx, `statement:${id}`);
+      const st = await tx.statement.findUniqueOrThrow({ where: { id }, include: { lines: true, payments: true, invoices: true } });
+      const ok: Record<string, string[]> = { 草稿: ["已发送", "已作废"], 已发送: ["已确认", "草稿", "已作废"], 已确认: ["草稿", "已作废"], 已作废: [] };
+      if (!ok[st.status]?.includes(to)) throw new Error(`"${st.status}"不能变成"${to}"`);
+      if (to === "已发送" && !st.lines.length) throw new Error("对账单没有明细");
+      if ((to === "草稿" || to === "已作废") && st.payments.length) throw new Error(`已经登记了${st.partyType === "customer" ? "收款" : "付款"}，不能${to === "草稿" ? "撤回修改" : "作废"}。请先删除收付款记录`);
+      if (to === "已作废" && st.invoices.length) throw new Error("已经登记了发票，不能作废。请先删除发票记录");
+      await tx.statement.update({
+        where: { id },
+        data: {
+          status: to,
+          ...(to === "已发送" ? { sentAt: new Date() } : {}),
+          ...(to === "已确认" ? { confirmedAt: new Date(), confirmedBy: s(f, "confirmedBy") ?? "对方" } : {}),
+          ...(to === "草稿" ? { confirmedAt: null, confirmedBy: null } : {}),
+        },
+      });
+      if (to === "已作废" || to === "草稿") {
+        await recordAudit({ user: u, action: to === "已作废" ? "statement.void" : "statement.reopen", entityType: "statement", entityId: id, summary: `对账单 ${st.no} 状态变更为 ${to}` }, tx);
+      }
     });
-    if (to === "已作废" || to === "草稿") {
-      await recordAudit({ user: u, action: to === "已作废" ? "statement.void" : "statement.reopen", entityType: "statement", entityId: id, summary: `对账单 ${st.no} 状态变更为 ${to}` });
-    }
   });
 }
 
@@ -165,16 +189,19 @@ export async function setStatementStatus(id: number, to: string, f: FormData) {
 export async function addInvoice(statementId: number, f: FormData) {
   await guard(`/finance/statements/${statementId}`, async () => {
     const u = await requireCost();
-    const st = await db.statement.findUniqueOrThrow({ where: { id: statementId } });
-    if (st.status === "已作废") throw new Error("对账单已作废");
-    const amount = num(f, "amount");
-    const invoiceNo = s(f, "invoiceNo");
-    if (!invoiceNo || !amount || amount <= 0) throw new Error("请填写发票号和正数金额");
-    await db.invoice.create({
-      data: {
-        direction: st.partyType === "customer" ? "开出" : "收到", partyType: st.partyType, customerId: st.customerId, supplierId: st.supplierId, statementId,
-        invoiceNo, kind: s(f, "kind") ?? "增值税专用发票", date: parseDay(s(f, "date") ?? dayKey(new Date())), amount: r2(amount), note: s(f, "note"), userId: u.id,
-      },
+    await db.$transaction(async tx => {
+      await lockKeys(tx, `statement:${statementId}`);
+      const st = await tx.statement.findUniqueOrThrow({ where: { id: statementId } });
+      if (st.status === "已作废") throw new Error("对账单已作废");
+      const amount = readAmount(f);
+      const invoiceNo = s(f, "invoiceNo");
+      if (!invoiceNo || !amount || amount.lte(0)) throw new Error("请填写发票号和正数金额");
+      await tx.invoice.create({
+        data: {
+          direction: st.partyType === "customer" ? "开出" : "收到", partyType: st.partyType, customerId: st.customerId, supplierId: st.supplierId, statementId,
+          invoiceNo, kind: s(f, "kind") ?? "增值税专用发票", date: parseDay(s(f, "date") ?? dayKey(new Date())), amount, note: s(f, "note"), userId: u.id,
+        },
+      });
     });
   });
 }
@@ -194,8 +221,8 @@ export async function addPayment(f: FormData) {
   const back = s(f, "back") ?? (statementId ? `/finance/statements/${statementId}` : "/finance/payments");
   await guard(back, async () => {
     const u = await requireCost();
-    const amount = num(f, "amount");
-    if (!amount || amount <= 0) throw new Error("请填写金额");
+    const amount = readAmount(f);
+    if (!amount || amount.lte(0)) throw new Error("请填写金额");
     let party = (s(f, "party") === "supplier" ? "supplier" : "customer") as Party;
     let customerId = party === "customer" ? num(f, "partyId") : null;
     let supplierId = party === "supplier" ? num(f, "partyId") : null;
@@ -209,13 +236,13 @@ export async function addPayment(f: FormData) {
           party = st.partyType as Party;
           customerId = st.customerId;
           supplierId = st.supplierId;
-          const paid = (await tx.payment.findMany({ where: { statementId } })).reduce((a, x) => a + x.amount, 0);
-          const left = r2(st.amount - paid);
-          if (amount > left + 0.005) throw new Error(`金额超过未${party === "customer" ? "收" : "付"}的 ${left} 元。多出的部分请到"收付款记录"登记为预${party === "customer" ? "收" : "付"}款`);
+          const paid = sumMoney((await tx.payment.findMany({ where: { statementId } })).map((x) => x.amount));
+          const left = st.amount.minus(paid);
+          if (amount.gt(left)) throw new Error(`金额超过未${party === "customer" ? "收" : "付"}的 ${left} 元。多出的部分请到"收付款记录"登记为预${party === "customer" ? "收" : "付"}款`);
           await tx.payment.create({
             data: {
               direction: party === "customer" ? "收款" : "付款", partyType: party, customerId, supplierId, statementId,
-              date: parseDay(s(f, "date") ?? dayKey(new Date())), amount: r2(amount), method: s(f, "method") ?? "银行转账", note: s(f, "note"), userId: u.id,
+              date: parseDay(s(f, "date") ?? dayKey(new Date())), amount, method: s(f, "method") ?? "银行转账", note: s(f, "note"), userId: u.id,
             },
           });
         }),
@@ -226,7 +253,7 @@ export async function addPayment(f: FormData) {
     await db.payment.create({
       data: {
         direction: party === "customer" ? "收款" : "付款", partyType: party, customerId, supplierId, statementId,
-        date: parseDay(s(f, "date") ?? dayKey(new Date())), amount: r2(amount), method: s(f, "method") ?? "银行转账", note: s(f, "note"), userId: u.id,
+        date: parseDay(s(f, "date") ?? dayKey(new Date())), amount, method: s(f, "method") ?? "银行转账", note: s(f, "note"), userId: u.id,
       },
     });
   });
@@ -249,19 +276,19 @@ export async function allocatePayment(paymentId: number, f: FormData) {
     if (!statementId) throw new Error("请选择对账单");
     await withLock(`statement:${statementId}`, () =>
       db.$transaction(async (tx) => {
-        await lockKeys(tx, `statement:${statementId}`);
+        await lockKeys(tx, `statement:${statementId}`, `payment:${paymentId}`);
         const p = await tx.payment.findUniqueOrThrow({ where: { id: paymentId } });
         if (p.statementId) throw new Error("这笔款已经对应到对账单了");
         const st = await tx.statement.findUniqueOrThrow({ where: { id: statementId } });
         if (st.partyType !== p.partyType || st.customerId !== p.customerId || st.supplierId !== p.supplierId) throw new Error("对账单和这笔款不是同一个客户 / 供应商");
         if (!["已发送", "已确认"].includes(st.status)) throw new Error("只能对应到已发送或已确认的对账单");
-        const paid = (await tx.payment.findMany({ where: { statementId } })).reduce((a, x) => a + x.amount, 0);
-        const left = r2(st.amount - paid);
-        if (left <= 0.005) throw new Error("这张对账单已经结清了");
-        if (p.amount > left + 0.005) {
+        const paid = sumMoney((await tx.payment.findMany({ where: { statementId } })).map((x) => x.amount));
+        const left = st.amount.minus(paid);
+        if (left.lte(0)) throw new Error("这张对账单已经结清了");
+        if (p.amount.gt(left)) {
           // 预收款比未收金额多：拆成两笔，多出的继续留作预收
           await tx.payment.update({ where: { id: paymentId }, data: { statementId, amount: left, note: [p.note, `（从 ${p.amount} 元预收款中抵扣）`].filter(Boolean).join("") } });
-          await tx.payment.create({ data: { direction: p.direction, partyType: p.partyType, customerId: p.customerId, supplierId: p.supplierId, date: p.date, method: p.method, amount: r2(p.amount - left), note: `${p.note ?? "预收款"}（抵扣 ${st.no} 后剩余）`, userId: p.userId } });
+          await tx.payment.create({ data: { direction: p.direction, partyType: p.partyType, customerId: p.customerId, supplierId: p.supplierId, date: p.date, method: p.method, amount: p.amount.minus(left), note: `${p.note ?? "预收款"}（抵扣 ${st.no} 后剩余）`, userId: p.userId } });
         } else {
           await tx.payment.update({ where: { id: paymentId }, data: { statementId } });
         }

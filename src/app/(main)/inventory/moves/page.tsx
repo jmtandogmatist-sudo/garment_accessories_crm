@@ -60,10 +60,10 @@ export default async function MovesPage({ searchParams }: { searchParams: Promis
                 <td className="whitespace-nowrap">{m.voucherNo}</td>
                 <td><span className={`badge ${m.direction === "in" ? "b-grn" : "b-blue"}`}>{m.type}</span></td>
                 <td>{skuLabel(m)}</td>
-                <td>{m.batchNo || "—"}</td>
+                <td>{m.batchNo || "—"}{m.supplierLot && <div className="sub">供方批 {m.supplierLot}</div>}</td>
                 <td>{warehouses.find((w) => w.id === m.warehouseId)?.name}</td>
                 <td className={`text-right font-medium ${m.direction === "out" ? "text-blue-700" : "text-emerald-700"}`}>{m.direction === "in" ? "+" : "−"}{fmtNum(m.qty)} {m.unit}</td>
-                {u.canSeeCost && <td className="text-right">{m.unitCost ?? "—"}</td>}
+                {u.canSeeCost && <td className="text-right">{m.unitCost?.toString() ?? "—"}</td>}
                 <td>{m.orderId ? <Link href={`/orders/${m.orderId}`} className="link">{m.orderNo}</Link> : ""}{m.note && <div className="sub">{m.note}</div>}</td>
                 <td>{users.find((x) => x.id === m.userId)?.name ?? "系统"}</td>
                 <td>{!m.orderId && !m.shipmentId && !m.purchaseItemId && <form action={voidVoucher.bind(null, m.voucherNo)}><ConfirmButton className="text-xs text-red-500" message={`撤销整张单据 ${m.voucherNo}？`}>撤销</ConfirmButton></form>}</td>

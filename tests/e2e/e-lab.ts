@@ -218,10 +218,11 @@ export async function runLab() {
     expect(ok.status === 200 && ok.type === "image/png" && ok.buf.equals(img), "下载内容和上传的不一致");
     expect((await boss.download("/api/files/999999")).status === 404, "不存在的附件没返回 404");
   });
-  await check("任何登录用户都能看 / 删别人上传的附件（没有按人限制，记录为观察项）", async () => {
+  await check("同事可查看共享附件，只有上传者或管理员可删除", async () => {
     const a = await db.attachment.findFirstOrThrow({ where: { fileName: "现场.png" } });
     expect((await li.download(`/api/files/${a.id}`)).status === 200, "业务员看不了附件");
-    return "附件权限 = 能登录就能看和删；5～8 人团队可接受，人多后建议收紧";
+    const deleteForm = (await li.get(`/issues/${a.ownerId}`)).root.querySelectorAll("form").find(f => f.text.trim() === "删除" && f.parentNode?.parentNode?.parentNode?.text.includes("现场.png"));
+    expect(!deleteForm, "业务员看到了他人附件的删除入口");
   });
   await check("删除附件：记录和文件一起删除，订单跟进有记录", async () => {
     const a = await db.attachment.findFirstOrThrow({ where: { fileName: "确认截图.png" } });

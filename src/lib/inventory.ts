@@ -49,6 +49,10 @@ export async function nextVoucher(prefix: "IN" | "OUT" | "ADJ" | "TR", tx: Tx = 
 export type Lot = Sku & {
   warehouseId: number;
   batchNo: string;
+  supplierLot: string | null;
+  receiptId: number | null;
+  inspectionStatus: string;
+  supplierId: number | null;
   qty: number;
   expiryDate: Date | null;
   firstIn: Date | null;
@@ -58,14 +62,16 @@ export type Lot = Sku & {
 };
 
 /** 库存现量：按 仓库 + 规格 + 批次 汇总流水 */
+export const isHeldLot = (lot: Pick<Lot, "inspectionStatus">) => ["待检", "不合格"].includes(lot.inspectionStatus);
+
 export async function stockLots(where: Prisma.StockMoveWhereInput = {}, tx: Tx = db): Promise<Lot[]> {
-  const moves = await tx.stockMove.findMany({ where, orderBy: { date: "asc" } });
+  const moves = await tx.stockMove.findMany({ where, include: { receipt: { select: { inspectionStatus: true } } }, orderBy: [{ date: "asc" }, { id: "asc" }] });
   const map = new Map<string, Lot & { costQty: number; costSum: number }>();
   for (const m of moves) {
     const k = `${m.warehouseId}#${skuKey(m)}#${m.batchNo}`;
     let l = map.get(k);
     if (!l) {
-      l = { modelCode: m.modelCode, thickness: m.thickness, width: m.width, color: m.color, unit: m.unit, warehouseId: m.warehouseId, batchNo: m.batchNo, qty: 0, expiryDate: null, firstIn: null, lastIn: null, avgCost: null, productName: m.productName, costQty: 0, costSum: 0 };
+      l = { modelCode: m.modelCode, thickness: m.thickness, width: m.width, color: m.color, unit: m.unit, warehouseId: m.warehouseId, batchNo: m.batchNo, supplierLot: m.supplierLot, receiptId: m.receiptId, inspectionStatus: m.receipt?.inspectionStatus ?? "免检", supplierId: m.supplierId, qty: 0, expiryDate: null, firstIn: null, lastIn: null, avgCost: null, productName: m.productName, costQty: 0, costSum: 0 };
       map.set(k, l);
     }
     if (m.direction === "in") {
@@ -73,7 +79,7 @@ export async function stockLots(where: Prisma.StockMoveWhereInput = {}, tx: Tx =
       if (!l.firstIn) l.firstIn = m.date;
       l.lastIn = m.date;
       if (m.expiryDate) l.expiryDate = m.expiryDate;
-      if (m.unitCost != null) { l.costQty += m.qty; l.costSum += m.qty * m.unitCost; }
+      if (m.unitCost != null) { l.costQty += m.qty; l.costSum += m.qty * Number(m.unitCost); }
     } else l.qty -= m.qty;
     l.productName = l.productName ?? m.productName;
   }
@@ -106,7 +112,7 @@ export async function availableQty(
   const now = opts?.now ?? new Date();
   const lots = await stockLots({ modelCode: sku.modelCode.toUpperCase(), thickness: sku.thickness, width: sku.width, color: sku.color, unit: sku.unit, ...(warehouseId ? { warehouseId } : {}) }, tx);
   const usable = lots
-    .filter((l) => l.qty > 1e-9 && (opts?.includeExpired || !isExpired(l.expiryDate, now)))
+    .filter((l) => l.qty > 1e-9 && !isHeldLot(l) && (opts?.includeExpired || !isExpired(l.expiryDate, now)))
     .reduce((a, l) => a + l.qty, 0);
   const reserved = warehouseId ? 0 : await reservedQty(sku, opts?.excludeOrderId, tx);
   return Math.max(0, Math.round((usable - reserved) * 1000) / 1000);
@@ -124,13 +130,15 @@ export async function issueFifo(base: MoveBase, qty: number, tx: Tx = db, opts?:
     .filter((l) => l.qty > 1e-9);
   const expiredTotal = allLots.filter((l) => isExpired(l.expiryDate, now)).reduce((a, l) => a + l.qty, 0);
   const lots = allLots
-    .filter((l) => opts?.allowExpired || !isExpired(l.expiryDate, now))
+    .filter((l) => !isHeldLot(l) && (opts?.allowExpired || !isExpired(l.expiryDate, now)))
     .sort((a, b) => (a.expiryDate?.getTime() ?? Infinity) - (b.expiryDate?.getTime() ?? Infinity) || (a.firstIn?.getTime() ?? 0) - (b.firstIn?.getTime() ?? 0));
   const total = lots.reduce((a, l) => a + l.qty, 0);
   const reserved = base.warehouseId ? 0 : await reservedQty(base as Sku, base.orderId ?? undefined, tx);
   const usable = Math.max(0, total - reserved);
   if (qty > usable + 1e-6) {
     const hints: string[] = [];
+    const held = allLots.filter(isHeldLot).reduce((a, l) => a + l.qty, 0);
+    if (held > 1e-6) hints.push(`另有 ${Math.round(held * 100) / 100}${base.unit} 待检或不合格`);
     if (expiredTotal > 1e-6) hints.push(`另有 ${Math.round(expiredTotal * 100) / 100}${base.unit} 已过期被禁止自动出库`);
     if (reserved > 1e-6) hints.push(`已有 ${Math.round(reserved * 100) / 100}${base.unit} 被其他订单预留`);
     throw new Error(`${skuLabel(base as Sku)} 可用库存只有 ${Math.round(usable * 100) / 100}${base.unit}，不够出 ${qty}${base.unit}${hints.length ? `（${hints.join("；")}）` : ""}`);
@@ -139,7 +147,7 @@ export async function issueFifo(base: MoveBase, qty: number, tx: Tx = db, opts?:
   for (const l of lots) {
     if (left <= 1e-9) break;
     const take = Math.min(left, l.qty);
-    await tx.stockMove.create({ data: { ...base, modelCode: base.modelCode.toUpperCase(), warehouseId: l.warehouseId, direction: "out", qty: Math.round(take * 1000) / 1000, batchNo: l.batchNo, unitCost: l.avgCost, expiryDate: l.expiryDate } });
+    await tx.stockMove.create({ data: { ...base, modelCode: base.modelCode.toUpperCase(), warehouseId: l.warehouseId, direction: "out", qty: Math.round(take * 1000) / 1000, batchNo: l.batchNo, receiptId: l.receiptId, supplierLot: l.supplierLot, supplierId: l.supplierId, unitCost: l.avgCost, expiryDate: l.expiryDate } });
     left -= take;
   }
 }
@@ -151,7 +159,7 @@ export function movesWhere(sp: { q?: string; type?: string; from?: string; to?: 
     ...(sp.type ? { type: sp.type } : {}),
     ...(sp.dir === "in" || sp.dir === "out" ? { direction: sp.dir } : {}),
     ...(sp.from || sp.to ? { date: { ...(sp.from ? { gte: parseDay(sp.from) } : {}), ...(sp.to ? { lte: new Date(parseDay(sp.to).getTime() + 86400000 - 1) } : {}) } } : {}),
-    ...(q ? { OR: [{ modelCode: { contains: q.toUpperCase() } }, { batchNo: { contains: q.toUpperCase() } }, { voucherNo: { contains: q.toUpperCase() } }, { orderNo: { contains: q.toUpperCase() } }, { note: { contains: q } }] } : {}),
+    ...(q ? { OR: [{ modelCode: { contains: q.toUpperCase() } }, { batchNo: { contains: q.toUpperCase() } }, { supplierLot: { contains: q, mode: "insensitive" } }, { voucherNo: { contains: q.toUpperCase() } }, { orderNo: { contains: q.toUpperCase() } }, { note: { contains: q } }] } : {}),
   };
 }
 

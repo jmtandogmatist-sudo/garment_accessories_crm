@@ -33,7 +33,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div><div className="sub"><Link href="/customers" className="link">客户</Link> / {c.name}</div><h1 className="text-xl font-semibold">{c.name}</h1></div>
         <div className="flex gap-2"><Link href={`/orders/new?customer=${c.id}`} className="btn btn-primary">+ 给他下单</Link><Link href={`/experiments/new?customer=${c.id}`} className="btn">+ 新建实验</Link>
-          <form action={deleteCustomer.bind(null, c.id)}><ConfirmButton className="btn btn-danger" message={`确定删除客户"${c.name}"？联系人、收货工厂关联、专属系数会一起删除。`}>删除客户</ConfirmButton></form></div>
+          {u.isAdmin && <form action={deleteCustomer.bind(null, c.id)}><ConfirmButton className="btn btn-danger" message={`确定删除客户"${c.name}"？联系人、收货工厂关联、专属系数会一起删除。`}>删除客户</ConfirmButton></form>}</div>
       </div>
       {sp.msg && <div className="warn">✓ {sp.msg}</div>}
       {sp.err && <div className="err">⚠ {sp.err}</div>}
@@ -109,7 +109,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         <div className="card overflow-x-auto">
           <h3 className="card-title">最近订单</h3>
           <table className="tbl"><tbody>{c.orders.map((o) => (
-            <tr key={o.id}><td><Link href={`/orders/${o.id}`} className="link">{o.no}</Link></td><td>{o.items.map((i) => i.modelCode).join("、") || "—"}</td><td>{fmtDate(o.dueDate)}</td><td><span className={`badge ${statusColor[o.status]}`}>{o.status}</span></td><td className="text-right">{fmtNum(o.items.reduce((a, i) => a + i.amount, 0))}</td></tr>
+            <tr key={o.id}><td><Link href={`/orders/${o.id}`} className="link">{o.no}</Link></td><td>{o.items.map((i) => i.modelCode).join("、") || "—"}</td><td>{fmtDate(o.dueDate)}</td><td><span className={`badge ${statusColor[o.status]}`}>{o.status}</span></td><td className="text-right">{fmtNum(o.items.reduce((a, i) => a + Number(i.amount), 0))}</td></tr>
           ))}</tbody></table>
         </div>
       </div>

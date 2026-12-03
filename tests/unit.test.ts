@@ -17,20 +17,21 @@ import { parseId } from "../src/lib/params";
 import { checkRateLimit } from "../src/lib/rateLimit";
 import { can, rolePermissions } from "../src/lib/policy";
 import { makeConfirmToken, verifyConfirmToken } from "../src/lib/confirmToken";
+import { mcQuoteFixture, yayinQuoteFixture } from "../prisma/quote-fixtures";
 
-const mc = parseMcWorkbook("prisma/seed-data/mc.xlsx");
-const yy = parseYayinWorkbook("prisma/seed-data/yayin.xls");
+const mc = parseMcWorkbook(mcQuoteFixture());
+const yy = parseYayinWorkbook(yayinQuoteFixture());
 const info = (s: ParsedSeries): SeriesPriceInfo => ({ id: 1, pricingUnit: s.pricingUnit, minWidth: s.minWidth ?? null, metersPerRoll: s.metersPerRoll ?? 100, defaultMarkup: 1.25, prices: s.prices.map((p) => ({ ...p })), fullWidths: s.fullWidths });
 const find = (list: ParsedSeries[], name: string, model?: string) => list.find((s) => s.name === name && (!model || s.modelRange === model))!;
 
 describe("报价单解析", () => {
-  test("MC 报价单：51 个系列、693 条价格", () => {
-    assert.equal(mc.length, 51);
-    assert.equal(mc.reduce((a, s) => a + s.prices.length, 0), 693);
+  test("MC 合成报价单：跨表识别 4 个系列、7 条价格", () => {
+    assert.equal(mc.length, 4);
+    assert.equal(mc.reduce((a, s) => a + s.prices.length, 0), 7);
   });
-  test("雅寅报价单：15 个系列、246 条价格、返点条款 6 行", () => {
-    assert.equal(yy.series.length, 15);
-    assert.equal(yy.series.reduce((a, s) => a + s.prices.length, 0), 246);
+  test("横排合成报价单：3 个系列、6 条价格、返点及代发条款", () => {
+    assert.equal(yy.series.length, 3);
+    assert.equal(yy.series.reduce((a, s) => a + s.prices.length, 0), 6);
     assert.equal(yy.footer.filter((l) => l.includes("折")).length, 5);
     assert.ok(yy.footer.some((l) => l.includes("代发")));
   });
@@ -51,8 +52,8 @@ describe("报价单解析", () => {
     assert.equal(s.prices.find((p) => p.thickness === 0.1)!.priceTax, 4.8);
   });
   test("自动识别格式", () => {
-    assert.equal(parseAnyQuote("prisma/seed-data/mc.xlsx").series.length, 51);
-    assert.equal(parseAnyQuote("prisma/seed-data/yayin.xls").series.length, 15);
+    assert.equal(parseAnyQuote(mcQuoteFixture()).series.length, 4);
+    assert.equal(parseAnyQuote(yayinQuoteFixture()).series.length, 3);
   });
 });
 
@@ -94,6 +95,10 @@ describe("价格计算", () => {
     assert.equal(amountOf(500, "平方米", 6, null), 3000);
     assert.equal(toMeters(12, "盘", 100), 1200);
     assert.equal(toMeters(500, "平方米", null), null);
+  });
+  test("遇到半分时按十进制进位", () => {
+    assert.equal(amountOf(1, "米", 1.005, null), 1.01);
+    assert.equal(amountOf(3, "米", 0.335001, null), 1.01);
   });
   test("金额四舍五入到分（0.1 + 0.2 类浮点误差）", () => {
     assert.equal(amountOf(3, "米", 0.1, null), 0.3);

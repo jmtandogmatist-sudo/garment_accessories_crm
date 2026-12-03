@@ -6,7 +6,7 @@ import ConfirmButton from "@/components/ConfirmButton";
 
 export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ msg?: string; err?: string }> }) {
   const sp = await searchParams;
-  await requireUser();
+  const u = await requireUser();
   const list = await db.customer.findMany({ include: { sales: true, factories: { include: { factory: true } }, _count: { select: { orders: true, schemes: true } } }, orderBy: { name: "asc" } });
   const factories = await db.factory.findMany({ include: { customers: { include: { customer: true } } }, orderBy: { name: "asc" } });
   return (
@@ -47,7 +47,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
                     <span className="sub truncate">服务：{f.customers.map((c) => c.customer.name).join("、") || "—"}</span>
                     <button className="btn btn-sm">保存</button>
                   </form>
-                  <form action={deleteFactory.bind(null, f.id, "/customers")}><ConfirmButton className="text-xs text-red-500" message={`删除工厂"${f.name}"？`}>删除</ConfirmButton></form>
+                  {u.isAdmin && <form action={deleteFactory.bind(null, f.id, "/customers")}><ConfirmButton className="text-xs text-red-500" message={`删除工厂"${f.name}"？`}>删除</ConfirmButton></form>}
                 </div>
               </td>
             </tr>

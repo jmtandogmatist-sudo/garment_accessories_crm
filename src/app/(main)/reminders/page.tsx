@@ -15,6 +15,7 @@ export default async function RemindersPage({ searchParams }: { searchParams: Pr
           <p className="sub">系统按规则实时计算，处理掉对应的事情后提醒会自动消失。{u.isAdmin && <Link href="/settings/notify" className="link ml-1">设置企业微信推送 →</Link>}</p>
         </div>
         <div className="flex gap-2">
+          <Link href="/tasks" className="btn btn-sm">跟进任务</Link>
           <Link href="/reminders" className={`btn btn-sm ${!all ? "btn-primary" : ""}`}>我负责的</Link>
           <Link href="/reminders?all=1" className={`btn btn-sm ${all ? "btn-primary" : ""}`}>全部</Link>
         </div>
@@ -30,7 +31,10 @@ export default async function RemindersPage({ searchParams }: { searchParams: Pr
               {g.map((r) => (
                 <li key={r.key} className={`flex flex-wrap items-center justify-between gap-2 py-2 pl-3 text-[13px] ${r.level === "red" ? "border-l-4 border-l-red-500" : "border-l-4 border-l-amber-400"}`}>
                   <div><Link href={r.href} className="link font-medium">{r.title}</Link>{r.detail && <div className="sub">{r.detail}</div>}</div>
-                  <span className="sub">负责：{r.ownerNames}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="sub">负责：{r.ownerNames}</span>
+                    {!r.key.startsWith("task:") && (u.isAdmin || r.ownerIds.includes(u.id)) && (!r.href.startsWith("/finance") || u.canSeeCost) && <Link href={`/tasks?source=${encodeURIComponent(r.key)}`} className="btn btn-sm">分派任务</Link>}
+                  </div>
                 </li>
               ))}
             </ul>

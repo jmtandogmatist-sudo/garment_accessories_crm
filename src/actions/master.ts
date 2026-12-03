@@ -22,7 +22,7 @@ export async function updatePrice(id: number, f: FormData) {
   const priceTax = n(f, "priceTax");
   const priceNoTax = n(f, "priceNoTax");
   if (priceTax == null || priceTax <= 0) return;
-  if (priceTax === old.priceTax && priceNoTax === old.priceNoTax) return;
+  if (old.priceTax.eq(priceTax) && (old.priceNoTax?.eq(priceNoTax ?? -1) ?? priceNoTax === null)) return;
   await db.$transaction([
     db.priceEntry.update({ where: { id }, data: { priceTax, priceNoTax } }),
     db.priceChange.create({ data: { priceEntryId: id, oldPriceTax: old.priceTax, newPriceTax: priceTax, oldPriceNoTax: old.priceNoTax, newPriceNoTax: priceNoTax, userId: u.id } }),
@@ -38,11 +38,10 @@ export async function adjustSeriesPrices(seriesId: number, f: FormData) {
   if (!pct) return;
   const k = 1 + pct / 100;
   const rows = await db.priceEntry.findMany({ where: { seriesId } });
-  const r3 = (x: number) => Math.round(x * 1000) / 1000;
   await db.$transaction(
     rows.flatMap((p) => [
-      db.priceEntry.update({ where: { id: p.id }, data: { priceTax: r3(p.priceTax * k), priceNoTax: p.priceNoTax == null ? null : r3(p.priceNoTax * k) } }),
-      db.priceChange.create({ data: { priceEntryId: p.id, oldPriceTax: p.priceTax, newPriceTax: r3(p.priceTax * k), oldPriceNoTax: p.priceNoTax, newPriceNoTax: p.priceNoTax == null ? null : r3(p.priceNoTax * k), userId: u.id } }),
+      db.priceEntry.update({ where: { id: p.id }, data: { priceTax: p.priceTax.times(k).toDecimalPlaces(3), priceNoTax: p.priceNoTax == null ? null : p.priceNoTax.times(k).toDecimalPlaces(3) } }),
+      db.priceChange.create({ data: { priceEntryId: p.id, oldPriceTax: p.priceTax, newPriceTax: p.priceTax.times(k).toDecimalPlaces(3), oldPriceNoTax: p.priceNoTax, newPriceNoTax: p.priceNoTax == null ? null : p.priceNoTax.times(k).toDecimalPlaces(3), userId: u.id } }),
     ]),
   );
   revalidatePath(`/products/${seriesId}`);
@@ -178,7 +177,7 @@ export async function toggleUser(id: number) {
 // ---------- 删除 / 编辑（客户、工厂） ----------
 /** 删除客户：有业务记录的不能删，避免订单、对账对不上 */
 export async function deleteCustomer(id: number) {
-  await requireUser();
+  await requireAdmin();
   const [orders, experiments, issues, statements, payments, schemes] = await Promise.all([
     db.order.count({ where: { customerId: id } }), db.experiment.count({ where: { customerId: id } }), db.issue.count({ where: { customerId: id } }),
     db.statement.count({ where: { customerId: id } }), db.payment.count({ where: { customerId: id } }), db.scheme.count({ where: { customerId: id } }),
@@ -200,7 +199,7 @@ export async function updateFactory(id: number, back: string, f: FormData) {
 }
 
 export async function deleteFactory(id: number, back: string) {
-  await requireUser();
+  await requireAdmin();
   const [orders, issues] = await Promise.all([db.order.count({ where: { factoryId: id } }), db.issue.count({ where: { factoryId: id } })]);
   if (orders || issues) redirect(`${back}?err=${encodeURIComponent(`这个工厂已用在 ${orders} 张订单${issues ? `、${issues} 个生产问题` : ""}里，不能删除`)}`);
   await db.factory.delete({ where: { id } });

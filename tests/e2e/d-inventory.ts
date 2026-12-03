@@ -42,7 +42,7 @@ export async function runInventory() {
     const r = await boss.submit("/inventory/in", "确认入库", { type: "其他入库", modelCode: "e2e-inv", thickness: "0.2", width: "16", color: "灰", qty: "30", qtyUnit: "盘", perRoll: "100", unit: "米", batchNo: "E2E-LOT-1", expiryDate: dayOffset(10), unitCost: "0.5" });
     expect(r?.msg?.includes("E2E-INV 3000米"), `${r?.msg ?? r?.err}`);
     const m = await db.stockMove.findFirstOrThrow({ where: { batchNo: "E2E-LOT-1" } });
-    expect(m.modelCode === "E2E-INV" && m.qty === 3000 && m.unit === "米" && m.unitCost === 0.5 && m.direction === "in", JSON.stringify(m));
+    expect(m.modelCode === "E2E-INV" && m.qty === 3000 && m.unit === "米" && Number(m.unitCost) === 0.5 && m.direction === "in", JSON.stringify(m));
     return "30 盘 → 3000 米，型号自动转大写";
   });
   await check("入库必填：没有型号或数量不能入库", async () => {
@@ -71,7 +71,7 @@ export async function runInventory() {
     expect(r?.msg?.includes("已调拨"), `${r?.err}`);
     expect((await stock({ modelCode: "E2E-INV" })) === 2950 && (await stock({ modelCode: "E2E-INV" }, undefined, w2.id)) === 500 && (await stock({ modelCode: "E2E-INV" }, undefined, main.id)) === 2450, "调拨后数量不对");
     const inMove = await db.stockMove.findFirstOrThrow({ where: { type: "调拨入", modelCode: "E2E-INV" } });
-    expect(inMove.batchNo === "E2E-LOT-1" && inMove.unitCost === 0.5, "调入批次 / 成本没跟过去");
+    expect(inMove.batchNo === "E2E-LOT-1" && Number(inMove.unitCost) === 0.5, "调入批次 / 成本没跟过去");
   });
   await check("盘点：按实盘数自动生成盘亏 / 盘盈", async () => {
     const page = await boss.get(`/inventory/count?wh=${main.id}`);
@@ -102,17 +102,85 @@ export async function runInventory() {
   });
 
   moduleStart("M09 库存与订单联动");
+  await check("八千米订单：按计划分批到仓、跨供方批次出库、签收和双向追溯", async () => {
+    const id = await newOrder(I.sd, [{ ...m305, color: "藏蓝", qty: 8000, price: 0.58 }], { shipMode: "经我方仓库" });
+    const url = `/orders/${id}`;
+    await advance(id, "已下采购");
+    const o = await order(id);
+    const [item] = o.items;
+    const [pi] = o.purchases[0].items;
+    for (const [i, qty] of [4800, 3200].entries()) {
+      const result = await boss.submit(url, "新增交付计划", { dueDate: dayOffset(i + 1), [`planQty_${item.id}`]: String(qty) });
+      expect(result?.status === 200 && !result.err, result?.err ?? "交付计划未保存");
+    }
+    const plans = await db.deliveryPlan.findMany({ where: { orderId: id }, orderBy: { id: "asc" } });
+    expect(plans.length === 2, "缺少计划");
+    const excess = await boss.submit(url, "新增交付计划", { dueDate: dayOffset(3), [`planQty_${item.id}`]: "1" });
+    expect(excess?.err?.includes("超过订单数量"), "超量计划未拦截");
+    for (const [i, qty] of [5000, 3000].entries()) {
+      const lot = `SL-261203-${i + 1}`;
+      const ar = await boss.submit(url, "登记到仓", { [`arr_${pi.id}`]: String(qty), [`supplierLot_${pi.id}`]: lot });
+      expect(ar?.status === 200 && !ar.err, ar?.err ?? "到货失败");
+      const receipt = await db.purchaseReceipt.findFirstOrThrow({ where: { purchaseItemId: pi.id, supplierLot: lot } });
+      expect(receipt.inspectionStatus === "待检", "入库未隔离");
+      if (i === 0) {
+        const blocked = await ship(id, { [item.id]: 4800 }, { planId: String(plans[i].id) });
+        expect(blocked?.err?.includes("待检或不合格"), blocked?.err ?? "待检批次可以发货");
+        await boss.submit(url, "不合格隔离", { inspectionStatus: "不合格", inspectionNote: "抽检发现边缘起皱，隔离待复检" });
+        const failed = await db.purchaseReceipt.findUniqueOrThrow({ where: { id: receipt.id } });
+        expect(failed.inspectionStatus === "不合格" && failed.inspectorId, "未保存不合格检验记录");
+        const rejected = await ship(id, { [item.id]: 4800 }, { planId: String(plans[i].id) });
+        expect(rejected?.err?.includes("待检或不合格"), rejected?.err ?? "不合格批次可以发货");
+      }
+      const reviewed = await boss.submit(url, "合格放行", { inspectionStatus: "合格", inspectionNote: "新样复检，三盘外观及剥离检查合格，见 IQC-1203" });
+      expect(!reviewed?.err && (await db.purchaseReceipt.findUniqueOrThrow({ where: { id: receipt.id } })).inspectionStatus === "合格", reviewed?.err ?? "未放行");
+      const sh = await ship(id, { [item.id]: i === 0 ? 4800 : 3200 }, { planId: String(plans[i].id), carrier: "德邦物流", trackingNo: `SIM-SL-${i + 1}` });
+      expect(sh?.status === 200 && !sh.err, sh?.err ?? "发货失败");
+      const sign = await boss.submit(url, f => f.text.trim() === "标记已签收", { signedBy: "来料仓李主管" });
+      expect(sign?.status === 200 && !sign.err, sign?.err ?? "签收失败");
+    }
+    await boss.submit(url, "完成订单");
+    const after = await order(id);
+    const moves = await db.stockMove.findMany({ where: { orderId: id }, orderBy: { id: "asc" } });
+    const outbound = moves.filter(m => m.direction === "out");
+    expect(after.status === "已完成" && after.shipments.every(s => s.signedAt && s.signedBy === "来料仓李主管"), "完成状态或签收人不符");
+    expect(outbound.map(m => `${m.supplierLot}:${m.qty}`).join() === "SL-261203-1:4800,SL-261203-1:200,SL-261203-2:3000", "跨批出库来源不符");
+    expect((await boss.get("/orders?tab=全部&q=SL-261203-2")).text.includes(o.no), "无法按供方批号反查订单");
+    expect((await boss.get(url)).text.includes("分批交付计划"), "订单页缺少计划与实绩");
+    return `${o.no} · 采购 8,000 米，实发 8,000 米，两批签收`;
+  });
+  await check("供应商直发：登记供方批号，发货不能超过该批数量", async () => {
+    const id = await newOrder(I.sd, [{ ...m305, color: "黑", qty: 500, price: 0.62 }]);
+    const url = `/orders/${id}`;
+    await advance(id, "已下采购");
+    const o = await order(id);
+    const [pi] = o.purchases[0].items;
+    const sku = o.items[0].id;
+    const lot = "SL-DIRECT-261203";
+    const posted = await boss.submit(url, "登记供应商发货", { [`arr_${pi.id}`]: "300", [`supplierLot_${pi.id}`]: lot });
+    expect(posted?.status === 200 && !posted.err, posted?.err ?? "供应商发货未登记");
+    const missing = await ship(id, { [sku]: 300 });
+    expect(missing?.err?.includes("请选择") || missing?.err?.includes("请选本批"), "未填写供方批号仍可直发");
+    const tooMuch = await ship(id, { [sku]: 301 }, { [`directLot_${sku}`]: lot });
+    expect(tooMuch?.err?.includes("登记数量不足"), "批号发货超量未拦截");
+    const sent = await ship(id, { [sku]: 300 }, { [`directLot_${sku}`]: lot });
+    expect(sent?.status === 200 && !sent.err, sent?.err ?? "直发失败");
+    const shipment = (await order(id)).shipments[0];
+    expect(shipment.items[0].supplierLot === lot && await db.stockMove.count({ where: { orderId: id } }) === 0, "直发批号或库存记录不符");
+  });
   let wo = 0;
-  await check("经我方仓库：采购到仓自动入库，批次 = 采购单号，成本 = 进价", async () => {
+  await check("经我方仓库：采购到仓自动入库，独立库存批次，成本 = 进价", async () => {
     wo = await newOrder(I.sd, [{ modelCode: "E2E-WH", seriesId: I.s481, thickness: 0.15, width: 18, color: "白", qty: 40, unit: "盘", price: 0.8 }], { shipMode: "经我方仓库" });
     await advance(wo, "已下采购");
     const o = await order(wo);
     const pi = o.purchases[0].items[0];
     await arrive(wo, { [pi.id]: 25 });
     const m = await db.stockMove.findFirstOrThrow({ where: { purchaseItemId: pi.id } });
-    expect(m.type === "采购入库" && m.qty === 2500 && m.batchNo === o.purchases[0].no && m.unitCost === pi.unitCost && m.orderNo === o.no, JSON.stringify({ t: m.type, q: m.qty, b: m.batchNo, c: m.unitCost }));
+    expect(m.type === "采购入库" && m.qty === 2500 && m.batchNo.startsWith(m.voucherNo) && m.receiptId != null && m.unitCost?.eq(pi.unitCost!) && m.orderNo === o.no, JSON.stringify({ t: m.type, q: m.qty, b: m.batchNo, c: m.unitCost }));
     expect((await boss.get(`/orders/${wo}`)).text.includes("已自动入库"), "订单跟进里没有入库记录");
-    return "到仓 25 盘 → 入库 2500 米";
+    const reviewed = await boss.submit(`/orders/${wo}`, "合格放行", { inspectionStatus: "合格", inspectionNote: "25 盘收货抽检合格" });
+    expect(reviewed?.status === 200 && !reviewed.err, reviewed?.err ?? "无法放行");
+    return "到仓 25 盘 → 入库 2500 米并放行";
   });
   await check("经我方仓库：只能发仓库里有的数量", async () => {
     const it = (await order(wo)).items[0];
@@ -131,7 +199,7 @@ export async function runInventory() {
   await check("改采购进价：已入库批次的成本同步更新", async () => {
     const pi = (await order(wo)).purchases[0].items[0];
     await boss.submit(`/purchases/${pi.purchaseId}`, "保存", { [`cost_${pi.id}`]: "0.66" });
-    expect((await db.stockMove.findFirstOrThrow({ where: { purchaseItemId: pi.id } })).unitCost === 0.66, "库存成本没跟着改");
+    expect((await db.stockMove.findFirstOrThrow({ where: { purchaseItemId: pi.id } })).unitCost?.eq(0.66), "库存成本没跟着改");
   });
   await check("订单自动产生的出入库单据，不能在库存里直接撤销", async () => {
     const m = await db.stockMove.findFirstOrThrow({ where: { modelCode: "E2E-WH", type: "采购入库" } });

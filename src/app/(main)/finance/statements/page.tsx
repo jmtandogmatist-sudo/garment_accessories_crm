@@ -16,7 +16,7 @@ export default async function StatementsPage({ searchParams }: { searchParams: P
     where: { partyType: party, ...(["草稿", "已发送", "已确认", "已作废"].includes(status) ? { status } : status === "全部" ? {} : { status: { in: ["已发送", "已确认"] } }) },
     include: { payments: true, invoices: true }, orderBy: { createdAt: "desc" },
   });
-  if (status === "未结清") list = list.filter((s) => s.amount - paidOf(s) > 0.005);
+  if (status === "未结清") list = list.filter((s) => Number(s.amount) - paidOf(s) > 0.005);
   const names = party === "customer" ? await db.customer.findMany() : await db.supplier.findMany();
   const nm = (id: number | null) => names.find((x) => x.id === id)?.name ?? "—";
   const now = new Date();
@@ -36,7 +36,7 @@ export default async function StatementsPage({ searchParams }: { searchParams: P
           <thead><tr><th>对账单号</th><th>{party === "customer" ? "客户" : "供应商"}</th><th>期间</th><th>状态</th><th className="text-right">金额</th><th className="text-right">已{party === "customer" ? "收" : "付"}</th><th>发票</th><th>到期</th><th>结清情况</th></tr></thead>
           <tbody>
             {list.map((s) => {
-              const left = s.amount - paidOf(s);
+              const left = Number(s.amount) - paidOf(s);
               const late = s.status !== "已作废" && s.status !== "草稿" && left > 0.005 && s.dueDate && dayDiff(s.dueDate, now) < 0;
               return (
                 <tr key={s.id} className={late ? "border-l-4 border-l-red-500" : ""}>
@@ -46,7 +46,7 @@ export default async function StatementsPage({ searchParams }: { searchParams: P
                   <td><span className={`badge ${s.status === "已确认" ? "b-grn" : s.status === "已发送" ? "b-blue" : s.status === "草稿" ? "b-yel" : "b-gray"}`}>{s.status}</span></td>
                   <td className="text-right">{fmtNum(s.amount)}</td>
                   <td className="text-right">{fmtNum(paidOf(s))}</td>
-                  <td>{s.invoices.length ? `${s.invoices.length} 张 ${fmtNum(s.invoices.reduce((a, i) => a + i.amount, 0))}` : "—"}</td>
+                  <td>{s.invoices.length ? `${s.invoices.length} 张 ${fmtNum(s.invoices.reduce((a, i) => a + Number(i.amount), 0))}` : "—"}</td>
                   <td className={late ? "font-semibold text-red-600" : ""}>{fmtDate(s.dueDate)}{late && " 逾期"}</td>
                   <td>{payStatus(s, party)}</td>
                 </tr>

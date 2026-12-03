@@ -56,25 +56,25 @@ export async function runOrders() {
   await check("制单：补上明细 → '已制单'，记录制单时间；金额 = 数量 × 单价", async () => {
     const r = await boss.saveOrder(`/orders/${oid}/edit`, { customerId: I.sd, dueDate: dayOffset(10), factoryId: null }, [{ ...m208, qty: 6000, price: 0.13 }]);
     const o = await order(oid);
-    expect(o.status === "已制单" && !!o.madeAt && o.items[0].amount === 780, `${o.status} 金额 ${o.items[0]?.amount} ${r.err ?? ""}`);
+    expect(o.status === "已制单" && !!o.madeAt && Number(o.items[0].amount) === 780, `${o.status} 金额 ${o.items[0]?.amount} ${r.err ?? ""}`);
     return "6000 米 × 0.13 = 780";
   });
   await check("按盘下单：自动换算米数；记录价格表价、系数、建议售价（快照）", async () => {
     const id = await newOrder(I.sd, [{ ...m305, qty: 20, unit: "盘", price: 0.53 }]);
     const it = (await order(id)).items[0];
-    expect(it.meters === 2000 && it.amount === 1060 && it.listPrice === 0.42 && it.markup === 1.25 && it.suggestedPrice === 0.525, JSON.stringify({ m: it.meters, a: it.amount, lp: it.listPrice, mk: it.markup, sug: it.suggestedPrice }));
+    expect(it.meters === 2000 && Number(it.amount) === 1060 && Number(it.listPrice) === 0.42 && it.markup === 1.25 && Number(it.suggestedPrice) === 0.525, JSON.stringify({ m: it.meters, a: it.amount, lp: it.listPrice, mk: it.markup, sug: it.suggestedPrice }));
     return "20 盘 = 2000 米，金额 1060；表价 0.42 × 1.25 = 0.525";
   });
   await check("非标宽度 23mm：价格表价按整幅价推算（25 元/㎡ × 23mm）", async () => {
     const id = await newOrder(I.sd, [{ modelCode: "MC-303", seriesId: I.s301, thickness: 0.25, width: 23, color: "白", qty: 1000, price: 0.76 }]);
     const it = (await order(id)).items[0];
-    expect(it.listPrice != null && it.listPrice > 0.59 && it.listPrice < 0.63, `表价 ${it.listPrice}（不含税应为 0.575，含税约 0.61）`);
+    expect(it.listPrice != null && it.listPrice.gt(0.59) && it.listPrice.lt(0.63), `表价 ${it.listPrice}（不含税应为 0.575，含税约 0.61）`);
     return `推算表价 ${it.listPrice}`;
   });
   await check("自填型号、不选产品系列：可以保存，价格表价为空", async () => {
     const id = await newOrder(I.sd, [{ modelCode: "FREE-01", thickness: 0.2, width: 16, color: "灰", qty: 800, price: 0.8 }]);
     const it = (await order(id)).items[0];
-    expect(it.seriesId == null && it.listPrice == null && it.amount === 640, JSON.stringify(it));
+    expect(it.seriesId == null && it.listPrice == null && Number(it.amount) === 640, JSON.stringify(it));
   });
   await check("必填校验：没选客户 / 没填交期不能保存", async () => {
     const n = await db.order.count();
@@ -210,7 +210,8 @@ export async function runOrders() {
   });
   await check("复制为新订单：带出客户和明细", async () => {
     const p = await boss.get(`/orders/new?copy=${flow}`);
-    expect(p.html.includes('\\"modelCode\\":\\"MC-208\\"') && p.text.includes("复制为新订单"), "复制页没有带出明细");
+    expect(p.status === 200 && p.root.querySelector("h1")?.text === "复制为新订单", `复制页返回 ${p.status}：${p.url}`);
+    expect(p.root.querySelectorAll("input").some(input => input.getAttribute("value") === "MC-208"), "复制页未预填原型号");
   });
 
   moduleStart("M07 变更、取消、补货、退换货");
@@ -272,7 +273,7 @@ export async function runOrders() {
     expect(noAmt?.err?.includes("请填写退款"), `没填退款金额也结束了：${noAmt?.err}`);
     await boss.submit(`/orders/${id}`, "结束退换货", { refundAmount: "65", refundNote: "下月对账扣除" });
     o = await order(id);
-    expect(o.status === "已完成" && o.refundAmount === 65 && o.returnDisposition === "退回供应商", `${o.status} ${o.refundAmount}`);
+    expect(o.status === "已完成" && Number(o.refundAmount) === 65 && o.returnDisposition === "退回供应商", `${o.status} ${o.refundAmount}`);
     expect((await boss.get(`/orders/${parent}`)).text.includes(o.no), "原订单页没有显示这张退货单");
   });
   await check("换货流程：收货后必须先生成换货发货单才能结束；换货单单价可以填 0", async () => {

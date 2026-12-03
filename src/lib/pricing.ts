@@ -1,10 +1,12 @@
 // 纯函数：价格计算。前端录单和后端都用这一份逻辑。
 
+import { lineAmount } from "./money";
+
 export type PriceRow = {
   thickness: number;
   width: number | null;
-  priceTax: number;
-  priceNoTax: number | null;
+  priceTax: number | { toString(): string };
+  priceNoTax: number | { toString(): string } | null;
 };
 
 export type SeriesPriceInfo = {
@@ -14,7 +16,7 @@ export type SeriesPriceInfo = {
   metersPerRoll: number | null;
   defaultMarkup: number;
   prices: PriceRow[];
-  fullWidths: { thickness: number; pricePerSqm: number }[];
+  fullWidths: { thickness: number; pricePerSqm: number | { toString(): string } }[];
 };
 
 export type ListPriceResult = {
@@ -28,9 +30,9 @@ export const round = (n: number, d = 3) => Math.round(n * 10 ** d) / 10 ** d;
 
 /** 系列中含税价 / 不含税价的平均比例，用来从不含税推算含税 */
 function taxRatio(s: SeriesPriceInfo) {
-  const pairs = s.prices.filter((p) => p.priceNoTax && p.priceNoTax > 0);
+  const pairs = s.prices.filter((p) => Number(p.priceNoTax) > 0);
   if (!pairs.length) return 1;
-  return pairs.reduce((a, p) => a + p.priceTax / (p.priceNoTax as number), 0) / pairs.length;
+  return pairs.reduce((a, p) => a + Number(p.priceTax) / Number(p.priceNoTax), 0) / pairs.length;
 }
 
 export function lookupListPrice(
@@ -39,7 +41,7 @@ export function lookupListPrice(
   width: number | null,
   taxIncluded: boolean,
 ): ListPriceResult {
-  const pick = (p: PriceRow) => (taxIncluded ? p.priceTax : p.priceNoTax ?? p.priceTax);
+  const pick = (p: PriceRow) => Number(taxIncluded ? p.priceTax : p.priceNoTax ?? p.priceTax);
   if (thickness == null) return { price: 0, source: "无" };
 
   // 整幅产品（按平方米计价，没有宽度）
@@ -61,7 +63,7 @@ export function lookupListPrice(
   // 非标宽度：整幅价 × 宽度
   const fw = s.fullWidths.find((x) => eq(x.thickness, thickness));
   if (fw) {
-    const noTax = (fw.pricePerSqm * w) / 1000;
+    const noTax = (Number(fw.pricePerSqm) * w) / 1000;
     const price = taxIncluded ? noTax * taxRatio(s) : noTax;
     return { price: round(price), source: "整幅价推算", note: `整幅 ${fw.pricePerSqm} 元/㎡ × ${w}mm` };
   }
@@ -82,8 +84,7 @@ export function toMeters(qty: number, unit: string, metersPerRoll: number | null
 
 /** 计价数量：按盘下单时换算成米再乘单价 */
 export function amountOf(qty: number, unit: string, price: number, metersPerRoll: number | null) {
-  const basis = unit === "盘" ? qty * (metersPerRoll || 100) : qty;
-  return Math.round(basis * price * 100) / 100;
+  return lineAmount(qty, unit, price, metersPerRoll).toNumber();
 }
 
 export function effectiveMarkup(seriesDefault: number, customerOverride?: number | null) {

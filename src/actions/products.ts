@@ -16,7 +16,7 @@ const n = (f: FormData, k: string) => {
   return Number.isFinite(x) ? x : null;
 };
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
-const eq = (a: number | null, b: number | null) => (a == null || b == null ? a === b : Math.abs(a - b) < 1e-6);
+const eq = (a: number | { toString(): string } | null, b: number | null) => (a == null || b == null ? a === b : Math.abs(Number(a) - b) < 1e-6);
 
 /** 出错时回到原页面并显示提示 */
 async function guard(path: string, fn: () => Promise<void>) {
@@ -138,7 +138,7 @@ export async function generatePrices(seriesId: number, f: FormData) {
       if (!ex) {
         await db.priceEntry.create({ data: { seriesId, thickness, width: w, priceTax: tax, priceNoTax: noTax } });
         created++;
-      } else if (overwrite && (ex.priceTax !== tax || ex.priceNoTax !== noTax)) {
+      } else if (overwrite && (!eq(ex.priceTax, tax) || !eq(ex.priceNoTax, noTax))) {
         await db.priceEntry.update({ where: { id: ex.id }, data: { priceTax: tax, priceNoTax: noTax } });
         await db.priceChange.create({ data: { priceEntryId: ex.id, oldPriceTax: ex.priceTax, newPriceTax: tax, oldPriceNoTax: ex.priceNoTax, newPriceNoTax: noTax, userId: u.id } });
         updated++;
@@ -206,7 +206,7 @@ export async function previewImport(_prev: ImportPreview | null, f: FormData): P
     for (const p of ps.prices) {
       const old = ex?.prices.find((x) => eq(x.thickness, p.thickness) && eq(x.width, p.width) && (x.widthLabel ?? "") === (p.widthLabel ?? ""));
       if (!old) newPrices++;
-      else if (!eq(old.priceTax, p.priceTax) || !eq(old.priceNoTax, p.priceNoTax)) changed.push({ spec: `${p.thickness}${p.width ? `×${p.width}` : ""}mm`, old: old.priceTax, now: p.priceTax });
+      else if (!eq(old.priceTax, p.priceTax) || !eq(old.priceNoTax, p.priceNoTax)) changed.push({ spec: `${p.thickness}${p.width ? `×${p.width}` : ""}mm`, old: Number(old.priceTax), now: p.priceTax });
       else same++;
     }
     return { name: ps.name, modelRange: ps.modelRange, status: ex ? "已有系列" : "新系列", newPrices, changed, same, fullWidths: ps.fullWidths.length };

@@ -12,7 +12,7 @@ import { parseId } from "@/lib/params";
 const FLOW = ["待处理", "处理中", "待验证", "已解决"];
 
 export default async function IssuePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ err?: string; msg?: string }> }) {
-  await requireUser();
+  const user = await requireUser();
   const id = parseId((await params).id);
   if (!id) notFound();
   const { err, msg } = await searchParams;
@@ -58,6 +58,7 @@ export default async function IssuePage({ params, searchParams }: { params: Prom
           </div>
         </div>
       </div>
+      {open && (user.isAdmin || i.ownerId === user.id) && <Link href={`/tasks?source=issue:${i.id}`} className="btn btn-sm">创建跟进任务</Link>}
       {err && <div className="err">⚠ {err}</div>}
       {msg && <div className="warn">✓ {msg}</div>}
 

@@ -4,7 +4,7 @@
  */
 import { parse, type HTMLElement } from "node-html-parser";
 
-export type OrderItemInput = { modelCode: string; qty: number; price: number; seriesId?: number | null; thickness?: number | null; width?: number | null; color?: string; unit?: string; schemeId?: number | null; mismatchReason?: string };
+export type OrderItemInput = { modelCode: string; qty: number; price: number; seriesId?: number | null; thickness?: number | null; width?: number | null; color?: string; unit?: string; schemeId?: number | null; mismatchReason?: string; productSpecId?: number; substituteFromId?: number; substitutionNote?: string };
 
 export const BASE = process.env.TEST_BASE || "http://localhost:3100";
 

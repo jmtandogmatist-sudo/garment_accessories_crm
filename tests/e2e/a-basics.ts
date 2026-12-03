@@ -167,7 +167,7 @@ export async function runBasics() {
     const page = await boss.get(`/products/${s.id}`);
     const r = await li.submitOn(page, (f) => !!f.querySelector("input[name=priceTax]") && f.text.includes("保存"), { priceTax: "9.99" });
     const after = (await db.priceEntry.findUniqueOrThrow({ where: { id: s.prices[0].id } })).priceTax;
-    expect(after === before, `价格被改成了 ${after}`);
+    expect(after.eq(before), `价格被改成了 ${after}`);
     return `服务器返回 ${r?.status}，价格仍是 ${after}`;
   });
   await check("伪造请求：业务员重置别人密码、改提醒设置 → 被拒", async () => {

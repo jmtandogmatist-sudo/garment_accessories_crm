@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { dayDiff, fmtDate } from "@/lib/dates";
 import { fmtNum } from "@/lib/orders";
-import { stockLots, skuKey, skuLabel, EXPIRY_WARN_DAYS, type Lot } from "@/lib/inventory";
+import { isHeldLot, isExpired, stockLots, skuKey, skuLabel, EXPIRY_WARN_DAYS, type Lot } from "@/lib/inventory";
 import { setSafetyStock } from "@/actions/inventory";
 import InvTabs from "./InvTabs";
 
@@ -23,10 +23,12 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
   const whName = (id: number) => warehouses.find((w) => w.id === id)?.name ?? "—";
   const minOf = (l: Lot) => safety.find((x) => x.modelCode === l.modelCode && x.thickness === (l.thickness ?? 0) && x.width === (l.width ?? 0) && x.color === (l.color ?? "") && x.unit === l.unit)?.minQty ?? null;
   // 按规格汇总
-  const skus = new Map<string, { s: Lot; qty: number; value: number; lots: number; expiring: number; lastIn: Date | null }>();
+  const skus = new Map<string, { s: Lot; qty: number; held: number; usable: number; value: number; lots: number; expiring: number; lastIn: Date | null }>();
   for (const l of lots) {
     const k = skuKey(l);
-    const g = skus.get(k) ?? { s: l, qty: 0, value: 0, lots: 0, expiring: 0, lastIn: null };
+    const g = skus.get(k) ?? { s: l, qty: 0, held: 0, usable: 0, value: 0, lots: 0, expiring: 0, lastIn: null };
+    if (isHeldLot(l)) g.held += l.qty;
+    if (!isHeldLot(l) && !isExpired(l.expiryDate, now)) g.usable += l.qty;
     g.qty += l.qty; g.value += l.qty * (l.avgCost ?? 0); g.lots++;
     if (l.expiryDate && dayDiff(l.expiryDate, now) <= EXPIRY_WARN_DAYS) g.expiring++;
     if (!g.lastIn || (l.lastIn && l.lastIn > g.lastIn)) g.lastIn = l.lastIn;
@@ -36,10 +38,10 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
   for (const x of safety) {
     const s = { modelCode: x.modelCode, thickness: x.thickness || null, width: x.width || null, color: x.color || null, unit: x.unit };
     const k = skuKey(s);
-    if (!skus.has(k) && (!q || x.modelCode.includes(q))) skus.set(k, { s: { ...s, warehouseId: 0, batchNo: "", qty: 0, expiryDate: null, firstIn: null, lastIn: null, avgCost: null, productName: null }, qty: 0, value: 0, lots: 0, expiring: 0, lastIn: null });
+    if (!skus.has(k) && (!q || x.modelCode.includes(q))) skus.set(k, { s: { ...s, warehouseId: 0, batchNo: "", supplierLot: null, receiptId: null, inspectionStatus: "免检", supplierId: null, qty: 0, expiryDate: null, firstIn: null, lastIn: null, avgCost: null, productName: null }, qty: 0, held: 0, usable: 0, value: 0, lots: 0, expiring: 0, lastIn: null });
   }
   const skuRows = [...skus.values()].sort((a, b) => a.s.modelCode.localeCompare(b.s.modelCode));
-  const low = skuRows.filter((g) => { const m = minOf(g.s); return m != null && g.qty < m; });
+  const low = skuRows.filter((g) => { const m = minOf(g.s); return m != null && g.usable < m; });
   const expiring = lots.filter((l) => l.expiryDate && dayDiff(l.expiryDate, now) <= EXPIRY_WARN_DAYS);
   const totalValue = lots.reduce((a, l) => a + l.qty * (l.avgCost ?? 0), 0);
   const exp = (d: Date | null) => {
@@ -84,12 +86,12 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
             <tbody>
               {skuRows.map((g) => {
                 const min = minOf(g.s);
-                const isLow = min != null && g.qty < min;
+                const isLow = min != null && g.usable < min;
                 return (
                   <tr key={skuKey(g.s)} className={isLow ? "border-l-4 border-l-red-500" : ""}>
                     <td><Link href={`/inventory/moves?q=${encodeURIComponent(g.s.modelCode)}`} className="link font-medium">{skuLabel(g.s)}</Link>{g.expiring > 0 && <span className="badge b-yel ml-1">{g.expiring} 批临期</span>}</td>
                     <td className="sub">{g.s.productName ?? "—"}</td>
-                    <td className={`text-right font-semibold ${isLow ? "text-red-600" : ""}`}>{fmtNum(g.qty)} {g.s.unit}</td>
+                    <td className={`text-right font-semibold ${isLow ? "text-red-600" : ""}`}>{fmtNum(g.qty)} {g.s.unit}{g.held > 0 && <div className="sub">质检隔离 {fmtNum(g.held)} {g.s.unit}</div>}</td>
                     <td>{g.lots}</td>
                     <td>{fmtDate(g.lastIn)}</td>
                     {u.canSeeCost && <><td className="text-right">{g.qty ? fmtNum(g.value / g.qty, 4) : "—"}</td><td className="text-right">{fmtNum(g.value)}</td></>}
@@ -114,7 +116,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
               {lots.sort((a, b) => a.modelCode.localeCompare(b.modelCode) || (a.firstIn?.getTime() ?? 0) - (b.firstIn?.getTime() ?? 0)).map((l, i) => (
                 <tr key={i}>
                   <td>{skuLabel(l)}<div className="sub">{l.productName}</div></td>
-                  <td><Link href={`/inventory/moves?q=${encodeURIComponent(l.batchNo)}`} className="link">{l.batchNo || "—"}</Link></td>
+                  <td><Link href={`/inventory/moves?q=${encodeURIComponent(l.batchNo)}`} className="link">{l.batchNo || "—"}</Link>{l.inspectionStatus !== "免检" && <div className="sub">{l.inspectionStatus}</div>}</td>
                   <td>{whName(l.warehouseId)}</td>
                   <td className="text-right font-semibold">{fmtNum(l.qty)} {l.unit}</td>
                   <td>{fmtDate(l.firstIn)}</td>

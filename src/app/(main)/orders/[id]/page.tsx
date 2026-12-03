@@ -14,9 +14,11 @@ import { issueColor } from "@/lib/issues";
 import { parseId } from "@/lib/params";
 import { makeConfirmToken } from "@/lib/confirmToken";
 import CopyLinkButton from "@/components/CopyLinkButton";
+import { can } from "@/lib/policy";
 import {
-  markConfirmSent, confirmOrder, requestChange, changeOrder, createPurchases, recordArrival, addShipment, updateShipment,
+  markConfirmSent, confirmOrder, requestChange, changeOrder, createPurchases, recordArrival, reviewPurchaseReceipt, addShipment, updateShipment,
   deleteShipment, toggleSigned, completeOrder, cancelOrder, addFollowUp, receiveReturn, completeReturn, useStock,
+  saveDeliveryPlan, removeDeliveryPlan,
 } from "@/actions/orders";
 
 export default async function OrderDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ err?: string; msg?: string }> }) {
@@ -29,8 +31,9 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
     include: {
       customer: true, factory: true, supplier: true, sales: true, follower: true, parent: true, children: true,
       items: { orderBy: { sort: "asc" }, include: { scheme: true } },
-      purchases: { include: { supplier: true, items: true }, orderBy: { id: "asc" } },
+      purchases: { include: { supplier: true, items: { include: { receipts: { orderBy: { id: "asc" } } } } }, orderBy: { id: "asc" } },
       shipments: { include: { items: true }, orderBy: { batchNo: "asc" } },
+      deliveryPlans: { include: { items: true, shipment: { include: { items: true } } }, orderBy: [{ dueDate: "asc" }, { id: "asc" }] },
       followUps: { include: { user: true }, orderBy: { createdAt: "desc" } },
     },
   });
@@ -42,14 +45,14 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
   const r = risk(o);
   const shipped = shippedByItem(o);
   const livePurchases = o.purchases.filter((p) => p.status !== "已作废");
-  const total = o.items.reduce((a, it) => a + it.amount, 0);
+  const total = o.items.reduce((a, it) => a + Number(it.amount), 0);
   // 成本：优先用采购单进价，没有再用价格表价
   const costOf = (itemId: number) => {
     const pis = livePurchases.flatMap((p) => p.items).filter((pi) => pi.orderItemId === itemId && pi.unitCost != null);
     const it = o.items.find((x) => x.id === itemId)!;
     const basis = it.unit === "盘" ? it.meters ?? 0 : it.qty;
-    if (pis.length) return (pis[0].unitCost as number) * basis;
-    return it.listPrice != null ? it.listPrice * basis : null;
+    if (pis.length) return Number(pis[0].unitCost) * basis;
+    return it.listPrice != null ? Number(it.listPrice) * basis : null;
   };
   const costs = o.items.map((it) => costOf(it.id));
   const costKnown = costs.every((c) => c != null);
@@ -78,6 +81,25 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
   const canChange = ["已确认", "已下采购", "库存备货"].includes(o.status) && !o.shipments.length;
   const canCancel = isOpen(o.status) && !o.shipments.length;
   const arrLabel = o.shipMode === "经我方仓库" ? "到仓" : "供应商已发";
+  const mayWrite = can(u, "order:write");
+  const mayPlan = mayWrite && !isReturn && ["已确认", "已下采购", "库存备货", "部分发货"].includes(o.status);
+  const pendingPlans = o.deliveryPlans.filter(p => !p.shipment);
+  const dispatchMoves = await db.stockMove.findMany({ where: { orderId: o.id, shipmentId: { not: null }, direction: "out" }, orderBy: { id: "asc" } });
+  const nextStep = o.status === "已完成" ? "交付已完成" : o.status === "已取消" ? "订单已取消"
+    : o.status === "全部发货" ? (o.shipments.every(s => s.signed) ? "完成订单" : "核对未签收批次") : stuckAt(o);
+
+  const planForm = (plan?: (typeof o.deliveryPlans)[number]) => (
+    <form action={saveDeliveryPlan.bind(null, o.id, plan?.id ?? null)} className="space-y-2">
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="text-sm">承诺发货日<input className="input mt-1" type="date" name="dueDate" required defaultValue={dayKey(plan?.dueDate ?? o.dueDate)} /></label>
+        <label className="min-w-44 flex-1 text-sm">备注<input className="input mt-1" name="note" defaultValue={plan?.note ?? ""} placeholder="如首批供工厂先排产" /></label>
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        {o.items.map(it => <label key={it.id} className="text-sm">{it.modelCode} {spec(it)}（{it.unit}）<input className="input mt-1 max-w-32" type="number" min="0" max={it.qty} step="any" name={`planQty_${it.id}`} defaultValue={plan?.items.find(i => i.orderItemId === it.id)?.qty} /></label>)}
+        <button className="btn btn-primary">{plan ? "保存计划" : "新增交付计划"}</button>
+      </div>
+    </form>
+  );
 
   return (
     <ExportProvider storageKey="order" sections={ORDER_SECTIONS}>
@@ -97,7 +119,7 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {EDITABLE.includes(o.status) && <Link href={`/orders/${o.id}/edit`} className="btn btn-primary">{o.status === "已接单" ? "去制单" : "修改订单"}</Link>}
+          {mayWrite && EDITABLE.includes(o.status) && <Link href={`/orders/${o.id}/edit`} className="btn btn-primary">{o.status === "已接单" ? "去制单" : "修改订单"}</Link>}
           {o.items.length > 0 && !isReturn && <Link href={`/orders/${o.id}/confirm`} className="btn">确认单</Link>}
           <Link href={`/orders/new?copy=${o.id}`} className="btn">复制为新订单</Link>
           <ExportButtons base={`/api/export/order/${o.id}`} />
@@ -106,6 +128,19 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
 
       {err && <div className="err">⚠ {err}</div>}
       {msg && <div className="warn">✓ {msg}</div>}
+
+      {!isReturn && <section aria-label="交付工作台" className="rounded-xl border border-[#bdd4db] bg-[#eef7f8] px-4 py-3 text-[#15334a]">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div><p className="text-xs font-semibold text-[#236475]">交付工作台</p><h2 className="mt-1 text-lg font-semibold">{nextStep}</h2></div>
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-4">
+            <div><dt className="text-xs text-slate-600">负责跟单</dt><dd className="font-medium">{o.follower?.name ?? o.sales?.name ?? "未分配"}</dd></div>
+            <div><dt className="text-xs text-slate-600">订单交期</dt><dd className="font-medium">{fmtDateFull(o.dueDate)}</dd></div>
+            <div><dt className="text-xs text-slate-600">下个承诺发货日</dt><dd className="font-medium">{pendingPlans[0] && isOpen(o.status) ? fmtDateFull(pendingPlans[0].dueDate) : "—"}</dd></div>
+            <div><dt className="text-xs text-slate-600">签收进度</dt><dd className="font-medium tabular-nums">{o.shipments.filter(s => s.signed).length} / {o.shipments.length} 批</dd></div>
+          </dl>
+        </div>
+        {!['已接单','已制单','待客户确认','已取消'].includes(o.status) && <div className="mt-2 flex flex-wrap gap-4 text-sm"><a className="link" href="#delivery-plan">交付计划</a><a className="link" href="#purchase-batches">采购来货</a><a className="link" href="#shipment-batches">发货与签收</a></div>}
+      </section>}
 
       {o.status !== "已取消" ? (
         <div className="card overflow-x-auto p-2">
@@ -236,7 +271,7 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
                         <td>{fmtNum(sh)}</td>
                         <td className={left > 0 && o.shipments.length ? "font-semibold text-red-600" : ""}>{fmtNum(left)}</td>
                       </>}
-                      <td>{it.price}</td>
+                      <td>{it.price.toString()}</td>
                       {u.canSeeCost && !isReturn && <td className="sub">{pi ? `进价 ${pi.unitCost}` : it.listPrice != null ? `表价 ${it.listPrice} × ${it.markup}` : <span className="text-amber-700">未填</span>}</td>}
                       <td>{fmtNum(it.amount)}</td>
                     </tr>
@@ -276,7 +311,34 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
 
       {!isReturn && (
         <div className="grid gap-4 lg:grid-cols-2">
-          <div className="card relative">
+          <section id="delivery-plan" className="card scroll-mt-4 lg:col-span-2">
+            <h3 className="card-title">分批交付计划</h3>
+            {o.deliveryPlans.length ? <div className="mb-3 overflow-x-auto"><table className="tbl min-w-[640px]">
+              <thead><tr><th>承诺发货日</th><th>计划数量</th><th>实际发货</th><th>签收</th><th>备注</th></tr></thead>
+              <tbody>{o.deliveryPlans.map(p => {
+                const details = (rows: {orderItemId: number; qty: number}[]) => rows.map(row => {
+                  const it = o.items.find(i => i.id === row.orderItemId);
+                  return `${it?.modelCode ?? ""} ${fmtNum(row.qty)} ${it?.unit ?? ""}`;
+                }).join("、");
+                const late = isOpen(o.status) && !p.shipment && dayKey(p.dueDate) < dayKey(new Date());
+                const short = p.shipment && p.items.some(i => i.qty > (p.shipment?.items.find(si => si.orderItemId === i.orderItemId)?.qty ?? 0) + 1e-9);
+                return <tr key={p.id}>
+                  <td>{fmtDateFull(p.dueDate)} {late && <span className="badge b-red">已逾期</span>}</td><td>{details(p.items)}</td>
+                  <td>{p.shipment ? <><a href={`#shipment-${p.shipment.id}`} className="link">第 {p.shipment.batchNo} 批</a> · {details(p.shipment.items)}{short && <span className="ml-1 badge b-yel">少于计划</span>}{dayKey(p.shipment.shipDate) > dayKey(p.dueDate) && <span className="ml-1 badge b-yel">晚于承诺</span>}</> : "未发货"}</td>
+                  <td>{p.shipment?.signed ? (p.shipment.signedBy || "已签收") : "—"}</td><td>{p.note || "—"}</td>
+                </tr>;
+              })}</tbody>
+            </table></div> : <p className="sub mb-2">还没有交付计划。</p>}
+            {mayPlan && <div className="space-y-2">
+              {pendingPlans.map(p => <details key={p.id} className="rounded-lg border border-slate-200 p-3">
+                <summary className="cursor-pointer text-sm">调整 {fmtDateFull(p.dueDate)} 的未发货计划</summary>
+                <div className="my-2">{planForm(p)}</div>
+                <form action={removeDeliveryPlan.bind(null, o.id, p.id)}><ConfirmButton className="btn btn-sm btn-danger" message="删除这条未发货的交付计划？">删除该计划</ConfirmButton></form>
+              </details>)}
+              <details className="rounded-lg border border-slate-200 p-3"><summary className="cursor-pointer text-sm font-medium">安排一批交付</summary><div className="mt-3">{planForm()}</div></details>
+            </div>}
+          </section>
+          <div id="purchase-batches" className="card relative scroll-mt-4">
             <ExportCheck k="purchases" />
             <h3 className="card-title">采购单</h3>
             {o.purchases.length ? (
@@ -290,12 +352,13 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
                         <span className={`badge ${p.status === "已到货" ? "b-grn" : p.status === "已作废" ? "b-gray" : "b-yel"}`}>{p.status}</span>
                       </div>
                       {p.status === "已作废" && p.note && <div className="mt-1 whitespace-pre-wrap text-xs">{p.note}</div>}
-                      {!done ? (
+                      {!done && can(u, "inventory:write") ? (
                         <form action={recordArrival.bind(null, p.id)} className="mt-2 space-y-1.5">
                           {p.items.map((pi) => (
                             <div key={pi.id} className="flex flex-wrap items-center gap-2 text-[13px]">
                               <span className="w-52 truncate">{pi.modelCode} {pi.spec}：{arrLabel} {fmtNum(pi.arrivedQty)}/{fmtNum(pi.qty)}{pi.unit}</span>
-                              <input type="number" step="any" min={0} max={pi.qty - pi.arrivedQty} name={`arr_${pi.id}`} className="input max-w-28" placeholder="本次数量" />
+                              <input type="number" step="any" min={0} max={pi.qty - pi.arrivedQty} name={`arr_${pi.id}`} aria-label={`${pi.modelCode} 本次${arrLabel}数量`} className="input max-w-28" placeholder="本次数量" />
+                              <input name={`supplierLot_${pi.id}`} aria-label={`${pi.modelCode} 供方生产批号`} className="input max-w-40" maxLength={80} placeholder="供方生产批号" />
                             </div>
                           ))}
                           <div className="flex flex-wrap items-center gap-2">
@@ -306,6 +369,16 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
                       ) : p.status === "已到货" && (
                         <div className="sub mt-1">{p.items.map((pi) => `${pi.modelCode} ${fmtNum(pi.arrivedQty)}${pi.unit}`).join("、")}　{p.arrivedAt && `最后到货 ${fmtDate(p.arrivedAt)}`}</div>
                       )}
+                      {p.items.some(pi => pi.receipts.length > 0) && <ul className="mt-2 space-y-1 text-xs text-slate-700">
+                        {p.items.flatMap(pi => pi.receipts.map(receipt => <li key={receipt.id}>{fmtDate(receipt.receivedOn)} · {pi.modelCode} {fmtNum(receipt.qty)} {pi.unit} · {receipt.supplierLot ? <Link className="link" href={o.shipMode === "经我方仓库" ? `/inventory/moves?q=${encodeURIComponent(receipt.supplierLot)}` : `/orders?tab=全部&q=${encodeURIComponent(receipt.supplierLot)}`}>{receipt.supplierLot}</Link> : "批号未登记"} · <b>{receipt.inspectionStatus}</b>
+                          {receipt.inspectionNote && <span className="sub"> · {receipt.inspectionNote} · {fmtDateTime(receipt.inspectedAt)}</span>}
+                          {p.status !== "已作废" && can(u, "inventory:write") && ["待检", "不合格"].includes(receipt.inspectionStatus) && <form action={reviewPurchaseReceipt.bind(null, o.id, receipt.id)} className="mt-1 flex flex-wrap gap-1">
+                            <input name="inspectionNote" className="input max-w-72" placeholder="检验或复检依据" maxLength={500} required />
+                            <button name="inspectionStatus" value="合格" className="btn btn-sm">合格放行</button>
+                            {receipt.inspectionStatus === "待检" && <button name="inspectionStatus" value="不合格" className="btn btn-sm">不合格隔离</button>}
+                          </form>}
+                        </li>))}
+                      </ul>}
                       {u.canSeeCost && p.status !== "已作废" && p.items.some((pi) => pi.unitCost == null) && <div className="mt-1 text-xs text-amber-700">有型号没有进价，<Link href={`/purchases/${p.id}`} className="link">去填写</Link></div>}
                     </div>
                   );
@@ -314,22 +387,27 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
             ) : <div className="sub">{o.status === "已确认" ? "客户已确认，可以下采购单。" : "客户确认后才能下采购单。"}</div>}
           </div>
 
-          <div className="card relative">
+          <div id="shipment-batches" className="card relative scroll-mt-4">
             <ExportCheck k="shipments" />
             <h3 className="card-title">发货批次</h3>
             {o.shipments.length > 0 && (
               <div className="mb-3 space-y-2">
                 {o.shipments.map((s) => (
-                  <details key={s.id} className="rounded-lg border border-gray-200 p-2.5 text-[13px]">
+                  <details id={`shipment-${s.id}`} key={s.id} className="scroll-mt-4 rounded-lg border border-gray-200 p-2.5 text-[13px]">
                     <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1">
                       <b>第 {s.batchNo} 批</b><span>{fmtDate(s.shipDate)}</span>
                       <span>{s.items.map((si) => { const it = o.items.find((x) => x.id === si.orderItemId); return `${it?.modelCode} ${fmtNum(si.qty)}${it?.unit}`; }).join("、")}</span>
                       <span className="sub">{s.carrier ?? ""} {s.trackingNo ?? ""}</span>
                       <span className={`badge ${s.signed ? "b-grn" : "b-yel"}`}>{s.signed ? "已签收" : "未签收"}</span>
-                      <span className="sub">（点开修改）</span>
+                      {s.signedBy && <span className="sub">{s.signedBy} · {fmtDateTime(s.signedAt)}</span>}
+                      <span className="sub">查看送货单与批次</span>
                     </summary>
+                    <ul className="mt-2 space-y-1 text-xs text-slate-700">
+                      {dispatchMoves.filter(m => m.shipmentId === s.id).map(m => <li key={m.id}>{m.modelCode} · {fmtNum(m.qty)} {m.unit} · 库存批 {m.batchNo} · {m.supplierLot ? <Link href={`/inventory/moves?q=${encodeURIComponent(m.supplierLot)}`} className="link">供方批 {m.supplierLot}</Link> : "供方批号未登记"}</li>)}
+                      {s.items.filter(si => si.supplierLot).map(si => <li key={si.id}>直发供方批 <Link className="link" href={`/orders?tab=全部&q=${encodeURIComponent(si.supplierLot!)}`}>{si.supplierLot}</Link> · {fmtNum(si.qty)} {o.items.find(it => it.id === si.orderItemId)?.unit}</li>)}
+                    </ul>
                     <div className="mt-2 flex flex-wrap gap-2">
-                      <form action={toggleSigned.bind(null, s.id)}><button className="btn btn-sm">{s.signed ? "取消签收" : "标记已签收"}</button></form>
+                      {mayWrite && o.status !== "已完成" && <form className="flex flex-wrap gap-2" action={toggleSigned.bind(null, s.id)}>{!s.signed && <input className="input max-w-36" name="signedBy" maxLength={80} placeholder="签收人" aria-label={`第 ${s.batchNo} 批签收人`} />}<button className="btn btn-sm">{s.signed ? "取消签收" : "标记已签收"}</button></form>}
                       <Link href={`/orders/${o.id}/delivery?s=${s.id}`} className="btn btn-sm">送货单</Link>
                       {o.status !== "已完成" && <form action={deleteShipment.bind(null, s.id)}><ConfirmButton className="btn btn-sm btn-danger" message={`确定删除第 ${s.batchNo} 批发货？删除后数量会退回"未发"。`}>删除这批</ConfirmButton></form>}
                     </div>
@@ -344,9 +422,10 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
                 ))}
               </div>
             )}
-            {["已下采购", "库存备货", "部分发货"].includes(o.status) ? (
+            {mayWrite && ["已下采购", "库存备货", "部分发货"].includes(o.status) ? (
               <form action={addShipment.bind(null, o.id)} className="space-y-2 rounded-lg border border-dashed border-gray-300 p-3">
                 <div className="text-[13px] font-medium">登记第 {Math.max(0, ...o.shipments.map((s) => s.batchNo)) + 1} 批发货</div>
+                {!!pendingPlans.length && <label className="block text-sm">对应交付计划<select name="planId" className="input mt-1"><option value="">未关联计划</option>{pendingPlans.map(p => <option key={p.id} value={p.id}>{fmtDateFull(p.dueDate)} · {p.items.map(i => {const it = o.items.find(x => x.id === i.orderItemId); return `${it?.modelCode} ${fmtNum(i.qty)}${it?.unit}`;}).join("、")} {p.note}</option>)}</select></label>}
                 <div className="grid grid-cols-3 gap-2">
                   <div><label className="label">发货日期</label><input type="date" name="shipDate" className="input" defaultValue={dayKey(new Date())} /></div>
                   <div><label className="label">物流公司</label><input name="carrier" className="input" placeholder="德邦 / 顺丰…" /></div>
@@ -356,11 +435,13 @@ export default async function OrderDetail({ params, searchParams }: { params: Pr
                   const left = Math.max(0, it.qty - (shipped.get(it.id) ?? 0));
                   const inStock = o.shipMode === "经我方仓库" ? Math.max(0, stockByItem.get(it.id)?.inOrderUnit ?? 0) : left;
                   const max = Math.min(left, inStock);
+                  const directLots = [...new Set(livePurchases.flatMap(p => p.items).filter(i => i.orderItemId === it.id).flatMap(i => i.receipts).flatMap(r => r.supplierLot ? [r.supplierLot] : []))];
                   return (
                     <div key={it.id} className="flex flex-wrap items-center gap-2 text-[13px]">
                       <span className="w-60 truncate">{it.modelCode} {spec(it)}（未发 {fmtNum(left)}{o.shipMode === "经我方仓库" ? `，仓里可发 ${fmtNum(inStock)}` : ""}{it.unit}）</span>
-                      <input type="number" step="any" name={`qty_${it.id}`} min={0} max={max} className="input max-w-32" defaultValue={max || ""} />
+                      <input type="number" step="any" name={`qty_${it.id}`} min={0} max={max} aria-label={`${it.modelCode} 本批发货数量`} className="input max-w-32" defaultValue={pendingPlans.length ? "" : max || ""} />
                       <span>{it.unit}</span>
+                      {o.shipMode === "供应商直发" && directLots.length > 0 && <select name={`directLot_${it.id}`} aria-label={`${it.modelCode} 直发供方批号`} className="input max-w-40"><option value="">选择供方批号</option>{directLots.map(lot => <option key={lot}>{lot}</option>)}</select>}
                     </div>
                   );
                 })}

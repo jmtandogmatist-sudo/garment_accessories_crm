@@ -14,7 +14,7 @@ export async function initialFromOrder(id: number, mode: "edit" | "copy" | "补�
     salesId: o.salesId, followerId: o.followerId, styleNo: o.styleNo, poNo: o.poNo,
     items: o.items.map((it) => ({
       modelCode: it.modelCode, seriesId: it.seriesId, thickness: it.thickness, width: it.width, color: it.color ?? "",
-      qty: it.qty, unit: it.unit, price: String(it.price), schemeId: it.schemeId, mismatchReason: it.mismatchReason ?? "",
+      productSpecId: it.productSpecId, metersPerRoll: it.unit === "盘" && it.meters != null && it.productSpecId ? it.meters / it.qty : null, qty: it.qty, unit: it.unit, price: String(it.price), schemeId: it.schemeId, mismatchReason: it.mismatchReason ?? "",
     })),
   };
   if (mode === "edit") {

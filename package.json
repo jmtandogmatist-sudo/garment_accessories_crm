@@ -9,7 +9,7 @@
     "lint": "eslint",
     "db:local": "node scripts/local-postgres.mjs",
     "db:reset": "npm run test:db",
-    "db:seed": "bash scripts/with-test-database.sh tsx prisma/seed.ts",
+    "db:seed": "bash scripts/with-test-database.sh env UPLOAD_DIR=./uploads-test tsx prisma/seed.ts",
     "test:db": "bash scripts/with-test-database.sh sh -c 'UPLOAD_DIR=./uploads-test DISABLE_REMINDERS=1 NEXT_DIST_DIR=.next-test prisma migrate deploy && UPLOAD_DIR=./uploads-test DISABLE_REMINDERS=1 NEXT_DIST_DIR=.next-test tsx prisma/seed.ts'",
     "test:server": "bash scripts/with-test-database.sh env UPLOAD_DIR=./uploads-test DISABLE_REMINDERS=1 NEXT_DIST_DIR=.next-test next dev -p 3100",
     "test:unit": "tsx --test tests/unit.test.ts",

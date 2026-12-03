@@ -13,6 +13,9 @@ import { lookupListPrice, amountOf, toMeters, round, SeriesPriceInfo } from "../
 import { addDays, dayKey, parseDay } from "../src/lib/dates";
 import { pad } from "../src/lib/codes";
 import { backfillFromOrders } from "../src/lib/inventory";
+import { mcQuoteFixture, yayinQuoteFixture } from "./quote-fixtures";
+import { basename, dirname, resolve } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
 
 const db = new PrismaClient();
 
@@ -68,9 +71,20 @@ async function importSeries(supplierId: number, list: ParsedSeries[]) {
 }
 
 async function main() {
+  const url = new URL(process.env.DATABASE_URL ?? "");
+  const [target] = await db.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`;
+  if (!/^[a-zA-Z0-9_]+_test$/.test(target.name) || url.pathname !== `/${target.name}` || process.env.CRM_ENVIRONMENT !== "regression") {
+    throw new Error("示例数据只能通过回归命令写入隔离测试库");
+  }
+  if (!process.env.UPLOAD_DIR) throw new Error("请设置独立的测试附件目录");
+  const uploads = resolve(process.env.UPLOAD_DIR);
+  const localTestFolder = dirname(uploads) === resolve(".local-postgres") && /^(?:regression|test)[\w-]*-uploads$/.test(basename(uploads));
+  if ((uploads !== resolve("uploads-test") && !localTestFolder) || realpathSync(dirname(uploads)) !== dirname(uploads) || (existsSync(uploads) && realpathSync(uploads) !== uploads)) {
+    throw new Error("测试附件目录必须是 uploads-test 或本地隔离目录");
+  }
   // 清空（按依赖顺序）
   for (const m of [
-    "publishedContent", "auditLog", "codeSequence", "stockReservation", "inquiry", "stockMove", "safetyStock", "warehouse", "orderExperiment", "payment", "invoice", "statementLine", "statement", "reminderLog", "setting", "issueLog", "issue", "attachment", "importJob", "followUp", "shipmentItem", "shipment", "purchaseItem", "purchaseOrder", "orderItem", "order",
+    "workTaskEvent", "workTask", "orderConfirmation", "productAlias", "publishedContent", "auditLog", "codeSequence", "stockReservation", "inquiry", "stockMove", "safetyStock", "warehouse", "orderExperiment", "payment", "invoice", "statementLine", "statement", "reminderLog", "setting", "issueLog", "issue", "attachment", "importJob", "followUp", "shipmentItem", "shipment", "purchaseItem", "purchaseOrder", "orderItem", "order", "productSpec",
     "scheme", "experimentTest", "experiment", "testItem", "priceChange", "customerMarkup", "fullWidthPrice",
     "priceEntry", "productSeries", "supplier", "customerFactory", "factory",
     "customerContact", "customer", "user",
@@ -80,7 +94,7 @@ async function main() {
   }
 
   // 附件文件随数据一起清空
-  (await import("fs")).rmSync(process.env.UPLOAD_DIR || "uploads", { recursive: true, force: true });
+  (await import("fs")).rmSync(uploads, { recursive: true, force: true });
 
   // ---- 账号 ----
   const hash = await bcrypt.hash(TEST_PASSWORD, 10);
@@ -88,7 +102,7 @@ async function main() {
   for (const u of USERS) users[u.name] = (await db.user.create({ data: { ...u, passwordHash: hash } })).id;
 
   // ---- 供应商 + 报价单 ----
-  const yy = parseYayinWorkbook("prisma/seed-data/yayin.xls");
+  const yy = parseYayinWorkbook(yayinQuoteFixture());
   const yayin = await db.supplier.create({
     data: {
       name: "江门市雅寅新材料有限公司",
@@ -99,7 +113,7 @@ async function main() {
   });
   const mcSup = await db.supplier.create({ data: { name: "MC 系列供应商（名称待补充）", settlement: "月结", note: "来自《022报价单(25.10.26起)》" } });
   await importSeries(yayin.id, yy.series);
-  await importSeries(mcSup.id, parseMcWorkbook("prisma/seed-data/mc.xlsx"));
+  await importSeries(mcSup.id, parseMcWorkbook(mcQuoteFixture()));
 
   // ---- 测试项目库 ----
   for (const [i, [category, name, standard, unit]] of TEST_ITEMS.entries()) {

@@ -54,7 +54,7 @@ export async function orderDoc(id: number, canSeeCost: boolean, sectionsRaw?: st
   if (!o) return null;
   const want = pickSections(sectionsRaw, ORDER_SECTIONS);
   const shipped = shippedByItem(o);
-  const total = o.items.reduce((a, i) => a + i.amount, 0);
+  const total = o.items.reduce((a, i) => a + Number(i.amount), 0);
   const r = risk(o);
   const sections: Record<string, () => Promise<Block[]> | Block[]> = {
     info: () => [
@@ -187,7 +187,7 @@ export async function experimentDoc(id: number, sectionsRaw?: string | null): Pr
 
 export async function ordersListDoc(tab: string | undefined, q: string | undefined, userId: number, canSeeCost: boolean): Promise<{ doc: ExportDoc; name: string }> {
   const { tab: t, orders } = await queryOrders(tab, q, userId);
-  const total = orders.reduce((a, o) => a + o.items.reduce((b, i) => b + i.amount, 0), 0);
+  const total = orders.reduce((a, o) => a + o.items.reduce((b, i) => b + Number(i.amount), 0), 0);
   const blocks: Block[] = [
     { type: "title", text: `${COMPANY.name} · 订单列表`, sub: `筛选：${t}${q ? ` · 搜索"${q}"` : ""}　共 ${orders.length} 张　导出时间 ${now()}` },
     {
@@ -200,7 +200,7 @@ export async function ordersListDoc(tab: string | undefined, q: string | undefin
           o.no + (o.kind !== "普通" ? `\n(${o.kind})` : ""), o.customer.name, v(o.factory?.name),
           o.items.map((i) => `${i.modelCode} ${spec(i)} ${fmtNum(i.qty)}${i.unit}`).join("\n") || "未制单",
           `${fmtDateFull(o.dueDate)}${r.level ? `\n${r.label}` : ""}`, o.status, v(o.follower?.name),
-          isOpen(o.status) ? stuckAt(o) : "—", fmtNum(o.items.reduce((a, i) => a + i.amount, 0)),
+          isOpen(o.status) ? stuckAt(o) : "—", fmtNum(o.items.reduce((a, i) => a + Number(i.amount), 0)),
         ];
       }),
     },

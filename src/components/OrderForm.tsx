@@ -1,10 +1,16 @@
 "use client";
 import { useMemo, useState } from "react";
 import { lookupListPrice, amountOf, round } from "@/lib/pricing";
-import type { FormCustomer, FormSeries } from "@/lib/orderFormData";
+import { sumMoney } from "@/lib/money";
+import { normalizeAlias } from "@/lib/productSpec";
+import type { FormCustomer, FormSeries, FormSpec } from "@/lib/orderFormData";
 
 type Item = {
   key: number;
+  productSpecId?: number | null;
+  metersPerRoll?: number | null;
+  substituteFromId?: number | null;
+  substitutionNote?: string;
   modelCode: string;
   seriesId: number | null;
   thickness: number | null;
@@ -45,9 +51,10 @@ let K = 1;
 const blank = (): Item => ({ key: K++, modelCode: "", seriesId: null, thickness: null, width: null, color: "", qty: 0, unit: "米", price: "", priceTouched: false, schemeId: null, mismatchReason: "" });
 
 export default function OrderForm({
-  series, customers, users, suppliers, canSeeCost, initial, action, nowLocal,
+  series, customers, users, suppliers, specs, canSeeCost, initial, action, nowLocal,
 }: {
   series: FormSeries[];
+  specs: FormSpec[];
   customers: FormCustomer[];
   users: { id: number; name: string; roles: string }[];
   suppliers: { id: number; name: string }[];
@@ -65,6 +72,7 @@ export default function OrderForm({
   const [items, setItems] = useState<Item[]>(
     initial.items?.length ? initial.items.map((it) => ({ ...it, key: K++, priceTouched: true })) : [blank()],
   );
+  const [skuSearch, setSkuSearch] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -111,6 +119,9 @@ export default function OrderForm({
       list.map((it) => {
         if (it.key !== key) return it;
         let next = { ...it, ...patch };
+        if (it.productSpecId && ["modelCode", "seriesId", "thickness", "width", "color", "unit"].some(k => k in patch)) {
+          next = { ...next, productSpecId: null, metersPerRoll: null, substituteFromId: null, substitutionNote: "" };
+        }
         if (patch.modelCode !== undefined) {
           const sc = customer?.schemes.find((x) => x.modelCode === patch.modelCode);
           next.schemeId = sc?.id ?? null;
@@ -129,6 +140,20 @@ export default function OrderForm({
       }),
     );
 
+  const metersPerRoll = (it: Item) => it.metersPerRoll ?? calc(it).s?.metersPerRoll ?? null;
+  const aliasOf = (s: FormSpec) => s.aliases.find(a => a.partyId === customerId)?.alias;
+  const addSpec = (s: FormSpec, insteadOf?: FormSpec) => {
+    const it = autoPrice({
+      ...blank(), modelCode: s.modelCode, seriesId: s.seriesId, thickness: s.thickness, width: s.width, color: s.color ?? "",
+      unit: s.unit, productSpecId: s.id, metersPerRoll: s.metersPerRoll, substituteFromId: insteadOf?.id,
+      schemeId: customer?.schemes.find(x => x.modelCode === s.modelCode)?.id ?? null,
+    });
+    setItems(list => [...list.filter(x => x.modelCode || x.qty), it]);
+    setSkuSearch("");
+  };
+  const key = normalizeAlias(skuSearch);
+  const matchedSpecs = key ? specs.filter(s => [s.code, s.modelCode, ...s.aliases.filter(a => a.partyId === customerId).map(a => a.alias)].some(v => normalizeAlias(v).includes(key))).slice(0, 12) : [];
+
   const addFrom = (src: { modelCode: string; seriesId?: number | null; thickness: number | null; width: number | null; color: string | null; schemeId?: number; unit?: string }) => {
     const sid = src.seriesId ?? customer?.recent.find((r) => r.modelCode === src.modelCode && r.seriesId)?.seriesId ?? null;
     const s = sid ? seriesById.get(sid) : undefined;
@@ -145,7 +170,7 @@ export default function OrderForm({
   const firstUse = (it: Item) => isPlain && !!customer && !!it.modelCode && !customer.schemes.length && !customer.recent.some((r) => r.modelCode === it.modelCode);
 
   const valid = items.filter((it) => it.modelCode && it.qty > 0);
-  const total = valid.reduce((a, it) => a + amountOf(it.qty, it.unit, parseFloat(it.price) || 0, calc(it).s?.metersPerRoll ?? null), 0);
+  const total = sumMoney(valid.map(it => amountOf(it.qty, it.unit, parseFloat(it.price) || 0, metersPerRoll(it))));
 
   const submit = async (fd: FormData, onlyReceive: boolean) => {
     setError("");
@@ -158,6 +183,7 @@ export default function OrderForm({
       const noReason = valid.find((it) => needsReason(it) && !it.mismatchReason.trim());
       if (noReason) return setError(`型号 ${noReason.modelCode} 与已确认方案不一致，请填写原因`);
     }
+    if (!onlyReceive && valid.some(it => it.substituteFromId && !it.substitutionNote?.trim())) return setError("请填写采用替代规格的确认依据");
     fd.set("items", JSON.stringify(onlyReceive ? [] : valid.map((it) => ({ ...it, price: parseFloat(it.price) || 0 }))));
     fd.set("taxIncluded", taxIncluded ? "1" : "0");
     setSubmitting(true);
@@ -271,6 +297,18 @@ export default function OrderForm({
         </div>
       )}
 
+      {specs.length > 0 && <div className="card space-y-2">
+        <label><span className="label">按内部规格或客户别名添加</span><input className="input max-w-80" value={skuSearch} onChange={e => setSkuSearch(e.target.value)} placeholder="输入内部编码、型号或当前客户别名" /></label>
+        {key && !matchedSpecs.length && <p className="sub">没有匹配的启用规格。</p>}
+        {matchedSpecs.map(s => {
+          const alt = specs.find(x => x.id === s.substituteId);
+          return <div key={s.id} className="flex flex-wrap items-center gap-2">
+            <button type="button" className="btn btn-sm" onClick={() => addSpec(s)}>添加 {s.code} · {s.modelCode}{aliasOf(s) && ` · ${aliasOf(s)}`} · {s.thickness ?? "—"}×{s.width ?? "整幅"} · {s.color ?? "—"}</button>
+            {alt && <button type="button" className="btn btn-sm" onClick={() => addSpec(alt, s)}>选替代 {alt.code}（{s.useConditions}）</button>}
+          </div>;
+        })}
+      </div>}
+
       <div className="card">
         <h3 className="card-title">订单明细</h3>
         <div className="space-y-3">
@@ -279,7 +317,7 @@ export default function OrderForm({
             const ths = [...new Set(s?.prices.map((p) => p.thickness) ?? [])].sort((a, b) => a - b);
             const ws = [...new Set(s?.prices.filter((p) => p.thickness === it.thickness && p.width).map((p) => p.width as number) ?? [])].sort((a, b) => a - b);
             const last = lastPrice(it);
-            const amt = amountOf(it.qty || 0, it.unit, parseFloat(it.price) || 0, s?.metersPerRoll ?? null);
+            const amt = amountOf(it.qty || 0, it.unit, parseFloat(it.price) || 0, metersPerRoll(it));
             return (
               <div key={it.key} className="rounded-lg border border-gray-200 p-3">
                 <div className="grid grid-cols-2 gap-2 md:grid-cols-8">
@@ -307,10 +345,10 @@ export default function OrderForm({
                   <div><label className="label">数量</label><input type="number" step="any" className="input" value={it.qty || ""} onChange={(e) => update(it.key, { qty: Number(e.target.value) })} /></div>
                   <div><label className="label">单位</label>
                     <select className="input" value={it.unit} onChange={(e) => update(it.key, { unit: e.target.value })}><option>米</option><option>盘</option><option>平方米</option></select>
-                    {it.unit === "盘" && <div className="sub mt-1">= {(it.qty || 0) * (s?.metersPerRoll || 100)} 米</div>}
+                    {it.unit === "盘" && <div className="sub mt-1">= {(it.qty || 0) * (metersPerRoll(it) || 100)} 米</div>}
                   </div>
                   <div><label className="label">成交价（元/{s?.pricingUnit ?? "米"}）</label>
-                    <input type="number" step="0.001" className="input font-semibold" value={it.price} onChange={(e) => update(it.key, { price: e.target.value, priceTouched: true })} />
+                    <input type="number" step="0.000001" min="0" className="input font-semibold" value={it.price} onChange={(e) => update(it.key, { price: e.target.value, priceTouched: true })} />
                     <div className="sub mt-1">
                       {last ? `沿用 ${last.date.slice(5)} 成交价` : sug ? `建议 ${sug}` : ""}
                     </div>
@@ -326,6 +364,10 @@ export default function OrderForm({
                   </div>
                   <button type="button" className="btn btn-sm btn-danger" onClick={() => setItems((l) => (l.length > 1 ? l.filter((x) => x.key !== it.key) : [blank()]))}>删除</button>
                 </div>
+                {it.productSpecId && <div className="sub mt-1">内部规格 {specs.find(s => s.id === it.productSpecId)?.code ?? it.productSpecId}
+                  <button type="button" className="link ml-2" onClick={() => update(it.key, { productSpecId: null, metersPerRoll: null, substituteFromId: null, substitutionNote: "" })}>取消规格绑定</button>
+                </div>}
+                {it.substituteFromId && <label className="mt-2 block"><span className="label">替代确认依据</span><input className="input" value={it.substitutionNote ?? ""} onChange={e => update(it.key, { substitutionNote: e.target.value })} maxLength={500} required /></label>}
                 {needsReason(it) && (
                   <div className="warn mt-2">
                     ⚠ {it.modelCode} 与 {customer?.name} 已确认的方案（{customer?.schemes.map((x) => x.modelCode).join("、")}）不一致。可以继续，但必须填写原因（会显示在确认单上提醒客户核对）：

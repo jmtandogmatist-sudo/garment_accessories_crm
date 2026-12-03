@@ -26,13 +26,13 @@ export default async function StatementPage({ params, searchParams }: { params: 
   const who = isC ? await db.customer.findUnique({ where: { id: st.customerId! } }) : await db.supplier.findUnique({ where: { id: st.supplierId! } });
   const prepay = await db.payment.findMany({ where: { statementId: null, partyType: party, ...(isC ? { customerId: st.customerId } : { supplierId: st.supplierId }) } });
   const paid = paidOf(st);
-  const left = r2(st.amount - paid);
-  const invoiced = r2(st.invoices.reduce((a, i) => a + i.amount, 0));
+  const left = r2(Number(st.amount) - paid);
+  const invoiced = r2(st.invoices.reduce((a, i) => a + Number(i.amount), 0));
   const isDraft = st.status === "草稿";
   const live = st.status !== "已作废";
   const late = live && !isDraft && left > 0.005 && st.dueDate && dayDiff(st.dueDate, new Date()) < 0;
   const word = isC ? "收" : "付";
-  const goods = st.lines.filter((l) => l.type === "到货").reduce((a, l) => a + l.amount, 0);
+  const goods = st.lines.filter((l) => l.type === "到货").reduce((a, l) => a + Number(l.amount), 0);
   const rebateHint = !isC && who && "rebateRule" in who ? suggestRebate(who.rebateRule, goods) : null;
   const back = `/finance/statements/${st.id}`;
 
@@ -93,12 +93,12 @@ export default async function StatementPage({ params, searchParams }: { params: 
             {st.lines.map((l) => (
               <tr key={l.id}>
                 <td className="whitespace-nowrap">{fmtDate(l.date)}</td>
-                <td><span className={`badge ${l.amount < 0 ? "b-red" : l.type === "发货" || l.type === "到货" ? "b-gray" : "b-yel"}`}>{l.type}</span></td>
+                <td><span className={`badge ${l.amount.isNegative() ? "b-red" : l.type === "发货" || l.type === "到货" ? "b-gray" : "b-yel"}`}>{l.type}</span></td>
                 <td>{l.orderId ? <Link href={`/orders/${l.orderId}`} className="link whitespace-nowrap">{l.orderNo}</Link> : "—"}</td>
                 <td>{l.description}</td>
                 <td className="text-right whitespace-nowrap">{l.qty != null ? `${fmtNum(l.qty)}${l.unit ?? ""}` : "—"}</td>
-                <td className="text-right">{l.unitPrice ?? "—"}</td>
-                <td className={`text-right ${l.amount < 0 ? "text-red-600" : ""}`}>{fmtNum(l.amount)}</td>
+                <td className="text-right">{l.unitPrice?.toString() ?? "—"}</td>
+                <td className={`text-right ${l.amount.isNegative() ? "text-red-600" : ""}`}>{fmtNum(l.amount)}</td>
                 {isDraft && <td><form action={removeLine.bind(null, l.id)}><button className="text-xs text-red-500">移出</button></form></td>}
               </tr>
             ))}
@@ -143,13 +143,13 @@ export default async function StatementPage({ params, searchParams }: { params: 
             <form action={addInvoice.bind(null, st.id)} className="grid grid-cols-2 gap-2 md:grid-cols-3">
               <input name="invoiceNo" className="input" placeholder="发票号" />
               <select name="kind" className="input">{INVOICE_KINDS.map((k) => <option key={k}>{k}</option>)}</select>
-              <input name="amount" type="number" step="0.01" className="input" placeholder="金额" defaultValue={r2(st.amount - invoiced) > 0 ? r2(st.amount - invoiced) : ""} />
+              <input name="amount" type="number" step="0.01" className="input" placeholder="金额" defaultValue={r2(Number(st.amount) - invoiced) > 0 ? r2(Number(st.amount) - invoiced) : ""} />
               <input name="date" type="date" className="input" defaultValue={dayKey(new Date())} />
               <input name="note" className="input" placeholder="备注" />
               <button className="btn">登记发票</button>
             </form>
           ) : <div className="sub">{isDraft ? "对账单发给对方后可以登记发票。" : ""}</div>}
-          {live && !isDraft && Math.abs(invoiced - st.amount) > 0.005 && invoiced > 0 && <p className="mt-2 text-xs text-amber-700">发票合计 {fmtNum(invoiced)} 和对账金额 {fmtNum(st.amount)} 不一致</p>}
+          {live && !isDraft && Math.abs(invoiced - Number(st.amount)) > 0.005 && invoiced > 0 && <p className="mt-2 text-xs text-amber-700">发票合计 {fmtNum(invoiced)} 和对账金额 {fmtNum(st.amount)} 不一致</p>}
         </div>
 
         <div className="card">

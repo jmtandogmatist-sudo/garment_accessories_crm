@@ -51,7 +51,7 @@ export default async function AnalyticsPage() {
     const poCosts = new Map<number, number>();
     for (const p of o.purchases) {
       for (const pi of p.items) {
-        if (pi.orderItemId && pi.unitCost != null) poCosts.set(pi.orderItemId, pi.unitCost);
+        if (pi.orderItemId && pi.unitCost != null) poCosts.set(pi.orderItemId, Number(pi.unitCost));
       }
     }
 
@@ -59,10 +59,10 @@ export default async function AnalyticsPage() {
     let orderCost = 0;
     let orderCostKnown = true;
     for (const it of o.items) {
-      orderRev += it.amount;
+      orderRev += Number(it.amount);
       const basis = it.unit === "盘" ? it.meters ?? it.qty * 100 : it.qty;
       const unitCost = poCosts.get(it.id) ?? it.listPrice;
-      if (unitCost != null) orderCost += unitCost * basis;
+      if (unitCost != null) orderCost += Number(unitCost) * basis;
       else orderCostKnown = false;
     }
 

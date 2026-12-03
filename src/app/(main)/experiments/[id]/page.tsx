@@ -9,14 +9,15 @@ import { issueColor } from "@/lib/issues";
 import { ExportProvider, ExportCheck, ExportButtons } from "@/components/ExportPicker";
 import { EXPERIMENT_SECTIONS } from "@/lib/export/sections";
 import { parseId } from "@/lib/params";
-import { quickReceive, saveResults, addTestToExperiment, removeTest, createScheme, toggleScheme } from "@/actions/experiments";
+import { processFields, readProcess } from "@/lib/validationProcess";
+import { saveValidationProcess, quickReceive, saveResults, addTestToExperiment, removeTest, createScheme, toggleScheme } from "@/actions/experiments";
 
 export default async function ExperimentPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ err?: string; msg?: string }> }) {
   const { err, msg } = await searchParams;
   await requireUser();
   const id = parseId((await params).id);
   if (!id) notFound();
-  const e = await db.experiment.findUnique({ where: { id }, include: { customer: true, schemes: true, tests: { include: { testItem: true }, orderBy: { id: "asc" } } } });
+  const e = await db.experiment.findUnique({ where: { id }, include: { customer: true, schemes: { orderBy: [{ version: "desc" }, { id: "desc" }] }, tests: { include: { testItem: true }, orderBy: { id: "asc" } } } });
   if (!e) notFound();
   const issues = await db.issue.findMany({ where: { experimentId: e.id }, orderBy: { reportedAt: "desc" } });
   const items = await db.testItem.findMany({ where: { active: true, id: { notIn: e.tests.map((t) => t.testItemId) } }, orderBy: { sort: "asc" } });
@@ -41,16 +42,38 @@ export default async function ExperimentPage({ params, searchParams }: { params:
           <ExportButtons base={`/api/export/experiment/${e.id}`} />
           {e.schemes.map((s) => (
             <span key={s.id} className={`badge ${s.active ? "b-grn" : "b-gray"}`}>方案 {s.code}{s.active ? "" : "（已停用）"}
-              <form action={toggleScheme.bind(null, s.id)} className="ml-1 inline"><button className="underline">{s.active ? "停用" : "启用"}</button></form>
+              <span className="ml-1">第 {s.version} 版 · {s.processSnapshot ? "含工艺验证" : "基础选型"}</span>
+              {s.id === e.schemes[0]?.id && <form action={toggleScheme.bind(null, s.id)} className="ml-1 inline"><button className="underline">{s.active ? "停用" : "启用"}</button></form>}
             </span>
           ))}
-          {e.conclusion === "通过" && !e.schemes.length && <form action={createScheme.bind(null, e.id)}><button className="btn">形成确认方案</button></form>}
+          {e.conclusion === "通过" && !e.schemes.length && <form action={createScheme.bind(null, e.id, false)}><button className="btn">形成确认方案</button></form>}
+          {e.conclusion === "通过" && e.process && e.schemes.length > 0 && <form action={createScheme.bind(null, e.id, true)}><button className="btn">发布新版工艺方案</button></form>}
           {e.conclusion === "通过" && <form action={quickReceive.bind(null, e.id)}><button className="btn btn-primary">一键接单</button></form>}
         </div>
       </div>
 
       {err && <div className="err">⚠ {err}</div>}
       {msg && <div className="warn">✓ {msg}</div>}
+      <section className="card mb-4">
+        <h2 className="mb-2 font-semibold">工艺验证记录</h2>
+        <form action={saveValidationProcess.bind(null, e.id)} className="grid gap-3 md:grid-cols-2">
+          {Object.entries(processFields).map(([k, label]) => <label key={k} className="block">
+            <span className="label">{label}</span>
+            <textarea className="input" rows={2} name={k} maxLength={3000} defaultValue={readProcess(e.process)[k as keyof typeof processFields]} />
+          </label>)}
+          <div><button className="btn">保存工艺验证记录</button></div>
+        </form>
+        {e.schemes.filter(sc => sc.processSnapshot).map(sc => {
+          const snap = sc.processSnapshot as unknown as { process: ReturnType<typeof readProcess>; tester: string | null; testDate: string; tests: { name: string; result: string; verdict: string }[] };
+          return <details key={sc.id} className="mt-4 border-t pt-2">
+            <summary className="cursor-pointer text-sm font-medium">{sc.code} · 第 {sc.version} 版验证档案</summary>
+            <dl className="mt-2 grid gap-2 text-sm md:grid-cols-2">
+              {Object.entries(processFields).map(([k, label]) => <div key={k}><dt className="sub">{label}</dt><dd className="whitespace-pre-wrap">{snap.process[k as keyof typeof processFields]}</dd></div>)}
+              <div><dt className="sub">测试结果</dt><dd>{snap.tests.map(t => `${t.name} · ${t.result} · ${t.verdict}`).join("；")}</dd></div>
+            </dl>
+          </details>;
+        })}
+      </section>
       <form action={saveResults.bind(null, e.id)} className="space-y-4">
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="card relative text-[13px]">

@@ -2,6 +2,7 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { CLOSED, NOT_DUE } from "./orders";
+import { normalizeAlias } from "./productSpec";
 import { dayKey, parseDay } from "./dates";
 
 export const ORDER_TABS = ["进行中", "我负责的", "已接单", "待客户确认", "逾期", "已完成", "已取消", "全部"] as const;
@@ -34,17 +35,28 @@ async function buildOrderWhere(tabRaw: string | undefined, qRaw: string | undefi
   const q = qRaw?.trim();
   if (q) {
     // 预查匹配客户与明细型号的 ID，避免 Prisma 生成慢速相关子查询
-    const [matchedCustomers, matchedItems] = await Promise.all([
+    const [matchedCustomers, matchedItems, matchedLots] = await Promise.all([
       db.customer.findMany({ where: { name: { contains: q } }, select: { id: true } }),
       db.orderItem.findMany({ where: { modelCode: { contains: q.toUpperCase() } }, select: { orderId: true }, distinct: ["orderId"] }),
+      db.stockMove.findMany({ where: { supplierLot: q, orderId: { not: null } }, select: { orderId: true }, distinct: ["orderId"] }),
     ]);
     const orConds: Prisma.OrderWhereInput[] = [
       { no: { contains: q } },
       { styleNo: { contains: q } },
       { poNo: { contains: q } },
+      { items: { some: { OR: [
+        { customerAlias: { contains: q, mode: "insensitive" } },
+        { substituteFor: { contains: normalizeAlias(q) } },
+        { productSpec: { code: { contains: normalizeAlias(q) } } },
+      ] } } },
+      { purchases: { some: { items: { some: { supplierAlias: { contains: q, mode: "insensitive" } } } } } },
+      { purchases: { some: { items: { some: { receipts: { some: { supplierLot: q } } } } } } },
+      { shipments: { some: { items: { some: { supplierLot: q } } } } },
     ];
     if (matchedCustomers.length) orConds.push({ customerId: { in: matchedCustomers.map((c) => c.id) } });
     if (matchedItems.length) orConds.push({ id: { in: matchedItems.map((i) => i.orderId) } });
+    const lotOrderIds = matchedLots.flatMap(i => i.orderId === null ? [] : [i.orderId]);
+    if (lotOrderIds.length) orConds.push({ id: { in: lotOrderIds } });
     where.AND = [{ OR: orConds }];
   }
 

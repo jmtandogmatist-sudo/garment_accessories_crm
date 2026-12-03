@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { dayKey, parseDay } from "@/lib/dates";
-import { IN_TYPES, OUT_TYPES, defaultWarehouse, nextVoucher, stockLots, skuLabel } from "@/lib/inventory";
+import { IN_TYPES, OUT_TYPES, defaultWarehouse, nextVoucher, isHeldLot, stockLots, skuLabel } from "@/lib/inventory";
 import { withLock } from "@/lib/mutex";
 import { recordAudit } from "@/lib/audit";
 import { lockKeys } from "@/lib/dbLock";
@@ -82,10 +82,11 @@ export async function stockOut(f: FormData) {
         const vNo = await nextVoucher("OUT", tx);
         const lot = (await stockLots({ warehouseId: wid, modelCode, thickness: th, width: w, color, unit, batchNo }, tx))[0];
         if (!lot || lot.qty < qty - 1e-6) throw new Error(`这个批次只有 ${lot?.qty ?? 0}${unit}，不够出 ${qty}${unit}`);
+        if (isHeldLot(lot) && !["退供应商", "报废"].includes(type)) throw new Error("待检或不合格批次只能退供应商或报废");
         await tx.stockMove.create({
           data: {
             voucherNo: vNo, type, direction: "out", date: parseDay(s(f, "date") ?? dayKey(new Date())), warehouseId: wid, modelCode, productName: lot.productName,
-            thickness: th, width: w, color, unit, qty, batchNo, expiryDate: lot.expiryDate, unitCost: lot.avgCost, supplierId: n(f, "supplierId"), note: s(f, "note"), userId: u.id,
+            thickness: th, width: w, color, unit, qty, batchNo, expiryDate: lot.expiryDate, unitCost: lot.avgCost, receiptId: lot.receiptId, supplierLot: lot.supplierLot, supplierId: lot.supplierId ?? n(f, "supplierId"), note: s(f, "note"), userId: u.id,
           },
         });
         return vNo;
@@ -116,7 +117,7 @@ export async function stockCount(f: FormData) {
           await tx.stockMove.create({
             data: {
               voucherNo: vNo, type: diff > 0 ? "盘盈" : "盘亏", direction: diff > 0 ? "in" : "out", date, warehouseId: l.warehouseId, modelCode: l.modelCode, productName: l.productName,
-              thickness: l.thickness, width: l.width, color: l.color, unit: l.unit, qty: Math.abs(diff), batchNo: l.batchNo, expiryDate: l.expiryDate, unitCost: l.avgCost,
+              thickness: l.thickness, width: l.width, color: l.color, unit: l.unit, qty: Math.abs(diff), batchNo: l.batchNo, receiptId: l.receiptId, supplierLot: l.supplierLot, supplierId: l.supplierId, expiryDate: l.expiryDate, unitCost: l.avgCost,
               note: s(f, "note") ?? `盘点：账面 ${l.qty}，实盘 ${actual}`, userId: u.id,
             },
           });
@@ -146,7 +147,7 @@ export async function stockTransfer(f: FormData) {
         const vNo = await nextVoucher("TR", tx);
         const lot = (await stockLots({ warehouseId: wid, modelCode, thickness: th, width: w, color, unit, batchNo }, tx))[0];
         if (!lot || lot.qty < qty - 1e-6) throw new Error(`这个批次只有 ${lot?.qty ?? 0}${unit}`);
-        const base = { voucherNo: vNo, date: new Date(), modelCode, productName: lot.productName, thickness: th, width: w, color, unit, qty, batchNo, expiryDate: lot.expiryDate, unitCost: lot.avgCost, note: s(f, "note"), userId: u.id };
+        const base = { voucherNo: vNo, date: new Date(), modelCode, productName: lot.productName, thickness: th, width: w, color, unit, qty, batchNo, receiptId: lot.receiptId, supplierLot: lot.supplierLot, supplierId: lot.supplierId, expiryDate: lot.expiryDate, unitCost: lot.avgCost, note: s(f, "note"), userId: u.id };
         await tx.stockMove.create({ data: { ...base, type: "调拨出", direction: "out", warehouseId: wid } });
         await tx.stockMove.create({ data: { ...base, type: "调拨入", direction: "in", warehouseId: to } });
         return vNo;

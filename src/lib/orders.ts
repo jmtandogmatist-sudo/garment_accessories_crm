@@ -85,7 +85,7 @@ export function stuckAt(o: RiskInput, now = new Date()) {
   }
 }
 
-export const fmtNum = (n: number | null | undefined, d = 2) =>
+export const fmtNum = (n: number | { toFixed(digits: number): string } | null | undefined, d = 2) =>
   n == null ? "—" : Number(n.toFixed(d)).toLocaleString("zh-CN", { maximumFractionDigits: d });
 
 export const spec = (it: { thickness: number | null; width: number | null }) =>

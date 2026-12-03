@@ -33,7 +33,7 @@ export async function runFinance() {
     const r = await boss.submit(newUrl, "生成对账单");
     sid = stId(r!.url);
     const st = await statement(sid);
-    expect(st.status === "草稿" && st.amount === 2000 && st.lines.length === 2 && st.no.startsWith("ST-C"), `${st.status} ${st.amount}`);
+    expect(st.status === "草稿" && Number(st.amount) === 2000 && st.lines.length === 2 && st.no.startsWith("ST-C"), `${st.status} ${st.amount}`);
     expect((await boss.get(newUrl)).text.includes("预览：0 条"), "已对账的发货还能再对一次");
     return st.no;
   });
@@ -46,7 +46,7 @@ export async function runFinance() {
     await boss.submit(`/finance/statements/${sid}`, (f) => f.text.trim() === "移出" && f.parentNode!.parentNode!.text.includes("FIN-01"));
     await boss.submit(`/finance/statements/${sid}`, "加一行", { type: "运费", description: "E2E 快递费", amount: "35" });
     const st = await statement(sid);
-    expect(st.amount === 835 && st.lines.length === 2, `合计 ${st.amount}`);
+    expect(Number(st.amount) === 835 && st.lines.length === 2, `合计 ${st.amount}`);
     const bad = await boss.submit(`/finance/statements/${sid}`, "加一行", { type: "调整", description: "", amount: "0" });
     expect(bad?.err?.includes("请填写说明和金额"), `空调整行没被拦：${bad?.err}`);
     expect((await boss.get(newUrl)).text.includes("预览：2 条"), "移出的行没有回到待对账");
@@ -93,13 +93,13 @@ export async function runFinance() {
     const r = await boss.submit(newUrl, "生成对账单");
     sid2 = stId(r!.url);
     await boss.submit(`/finance/statements/${sid2}`, (f) => f.text.trim() === "移出" && f.parentNode!.parentNode!.text.includes("FIN-01"));
-    expect((await statement(sid2)).amount === 2400, `第二张对账单金额 ${(await statement(sid2)).amount}`);
+    expect((await statement(sid2)).amount.eq(2400), `第二张对账单金额 ${(await statement(sid2)).amount}`);
     await boss.submit(`/finance/statements/${sid2}`, "已发给对方核对");
     await boss.submit("/finance/payments?party=customer", "登记", { partyId: String(I.hy), amount: "3000", note: "E2E 预付款" });
     await boss.submit(`/finance/statements/${sid2}`, "抵扣这张对账单");
     const st = await statement(sid2);
     const left = await db.payment.findMany({ where: { customerId: I.hy, statementId: null } });
-    expect(st.payments.reduce((a, p) => a + p.amount, 0) === 2400 && left.length === 1 && left[0].amount === 600, `已抵扣 ${st.payments.map((p) => p.amount)}，剩余预收 ${left.map((p) => p.amount)}`);
+    expect(st.payments.reduce((a, p) => a + Number(p.amount), 0) === 2400 && left.length === 1 && Number(left[0].amount) === 600, `已抵扣 ${st.payments.map((p) => p.amount)}，剩余预收 ${left.map((p) => p.amount)}`);
     return "抵扣 2400，剩余 600 仍是预收";
   });
   await check("作废草稿对账单：明细释放，可以重新对账", async () => {
@@ -136,7 +136,7 @@ export async function runFinance() {
     expect(pdf.buf.subarray(0, 4).toString() === "%PDF" && docx.buf.subarray(0, 2).toString() === "PK", "PDF / Word 文件格式不对");
     const rows = XLSX.utils.sheet_to_json<(string | number)[]>(XLSX.read(xlsx.buf).Sheets["对账单"], { header: 1 });
     const total = rows.find((r) => String(r[3] ?? "").startsWith("合计"));
-    expect(total?.[7] === st.amount && String(total[3]).includes("捌佰叁拾伍元整"), `Excel 合计行：${JSON.stringify(total)}`);
+    expect(total?.[7] === Number(st.amount) && String(total[3]).includes("捌佰叁拾伍元整"), `Excel 合计行：${JSON.stringify(total)}`);
     return "835 元 = 捌佰叁拾伍元整";
   });
   await check("订单页显示所在对账单；财务可以操作对账", async () => {
@@ -165,7 +165,7 @@ export async function runFinance() {
     await boss.submit(`/finance/statements/${id}`, "按返点规则自动加返点");
     const st = await statement(id);
     const rebate = st.lines.find((l) => l.type === "返点");
-    expect(rebate?.amount === -1000 && st.amount === 19000 && st.no.startsWith("ST-S"), `返点 ${rebate?.amount}，合计 ${st.amount}`);
+    expect(rebate?.amount.eq(-1000) && Number(st.amount) === 19000 && st.no.startsWith("ST-S"), `返点 ${rebate?.amount}，合计 ${st.amount}`);
     const again = await boss.submit(`/finance/statements/${id}`, "按返点规则自动加返点");
     expect(again?.err?.includes("已经有返点行"), `重复加返点没被拦：${again?.err}`);
     await boss.submit(`/finance/statements/${id}`, "已发给对方核对");
@@ -182,7 +182,7 @@ export async function runFinance() {
   });
   await check("对账单金额 = 明细合计（全库检查）", async () => {
     const all = await db.statement.findMany({ include: { lines: true } });
-    const bad = all.filter((s) => Math.abs(s.amount - s.lines.reduce((a, l) => a + l.amount, 0)) > 0.005);
+    const bad = all.filter((s) => Math.abs(Number(s.amount) - s.lines.reduce((a, l) => a + Number(l.amount), 0)) > 0.005);
     expect(bad.length === 0, `金额对不上的对账单：${bad.map((s) => s.no)}`);
     return `${all.length} 张对账单全部一致`;
   });

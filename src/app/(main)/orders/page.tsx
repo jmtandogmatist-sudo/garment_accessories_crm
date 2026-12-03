@@ -33,7 +33,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         ))}
         <form className="ml-auto flex gap-2">
           <input type="hidden" name="tab" value={tab} /><input type="hidden" name="size" value={size} />
-          <input name="q" defaultValue={q} className="input w-56" placeholder="订单号 / 客户 / 型号 / 款号 / PO" />
+          <input name="q" defaultValue={q} className="input w-56" aria-label="搜索订单或供方批号" placeholder="订单号 / 客户 / 型号 / PO / 批号" />
           <button className="btn">搜索</button>
         </form>
       </div>
@@ -43,7 +43,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           <tbody>
             {orders.map((o) => {
               const r = risk(o);
-              const amt = o.items.reduce((a, i) => a + i.amount, 0);
+              const amt = o.items.reduce((a, i) => a + Number(i.amount), 0);
               return (
                 <tr key={o.id} className={r.level === "red" ? "border-l-4 border-l-red-500" : r.level === "yel" ? "border-l-4 border-l-amber-400" : ""}>
                   <td><Link href={`/orders/${o.id}`} className="link font-medium whitespace-nowrap">{o.no}</Link>{o.kind !== "普通" && <span className="badge b-yel ml-1">{o.kind}</span>}</td>

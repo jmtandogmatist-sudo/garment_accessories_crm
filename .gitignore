@@ -50,7 +50,9 @@ next-env.d.ts
 
 # 测试环境与临时构建目录
 /.next-test/
+/.next-test-*/
 /uploads-test
 /tests/results
 /tmp/
 /.local-postgres/
+/prisma/seed-data/

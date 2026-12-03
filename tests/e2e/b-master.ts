@@ -1,4 +1,4 @@
-import fs from "fs";
+import { mcQuoteFixture } from "../../prisma/quote-fixtures";
 import * as XLSX from "xlsx";
 import type { HTMLElement } from "node-html-parser";
 import { check, expect, moduleStart } from "../client";
@@ -12,9 +12,9 @@ export async function runMaster() {
   const I = await ids();
 
   moduleStart("M04 产品与价格");
-  await check("产品列表：66 个系列，按供应商分组；能按型号写法搜索", async () => {
+  await check("产品列表：按供应商分组；能按型号写法搜索", async () => {
     const p = await boss.get("/products");
-    expect(p.text.includes("66 个系列"), p.text.slice(0, 60));
+    expect(p.text.includes("7 个系列"), p.text.slice(0, 60));
     const q = await boss.get("/products?q=MC-301");
     expect(q.text.includes("三层网布热封胶带") && q.text.includes("1 个系列"), "搜索 MC-301 没找到");
   });
@@ -23,20 +23,20 @@ export async function runMaster() {
     const r = await boss.submit(`/products/${I.s208}`, (f) => f.querySelector("input[name=priceTax]")?.getAttribute("value") === String(e.priceTax) && f.parentNode!.parentNode!.text.includes("20mm") && f.text.includes("保存"), { priceTax: "0.111", priceNoTax: "0.105" });
     const after = await db.priceEntry.findUniqueOrThrow({ where: { id: e.id } });
     const log = await db.priceChange.findFirst({ where: { priceEntryId: e.id }, orderBy: { id: "desc" } });
-    expect(after.priceTax === 0.111 && log?.oldPriceTax === e.priceTax && log.newPriceTax === 0.111, `价格 ${after.priceTax}，记录 ${log?.oldPriceTax}→${log?.newPriceTax}`);
+    expect(Number(after.priceTax) === 0.111 && log?.oldPriceTax.eq(e.priceTax) && log.newPriceTax.eq(0.111), `价格 ${after.priceTax}，记录 ${log?.oldPriceTax}→${log?.newPriceTax}`);
     expect(r?.text.includes("调价记录"), "页面没显示调价记录");
     return `${e.priceTax} → 0.111`;
   });
   await check("改价不影响已经下的订单（价格快照）", async () => {
     const it = await db.orderItem.findFirstOrThrow({ where: { modelCode: "MC-208", seriesId: I.s208 } });
-    expect(it.listPrice !== 0.111 && it.listPrice != null, `订单里的价格表价变成了 ${it.listPrice}`);
+    expect(Number(it.listPrice) !== 0.111 && it.listPrice != null, `订单里的价格表价变成了 ${it.listPrice}`);
     return `已下订单仍是 ${it.listPrice}`;
   });
   await check("整个系列按比例调价 +10%：每条都调并记日志", async () => {
     const before = await db.priceEntry.findMany({ where: { seriesId: I.s3108 }, orderBy: { id: "asc" } });
     await boss.submit(`/products/${I.s3108}`, "按比例调整全部价格", { pct: "10" });
     const after = await db.priceEntry.findMany({ where: { seriesId: I.s3108 }, orderBy: { id: "asc" } });
-    expect(after.every((p, i) => Math.abs(p.priceTax - Math.round(before[i].priceTax * 1.1 * 1000) / 1000) < 1e-9), "有价格没按 10% 调");
+    expect(after.every((p, i) => Math.abs(Number(p.priceTax) - Math.round(Number(before[i].priceTax) * 1.1 * 1000) / 1000) < 1e-9), "有价格没按 10% 调");
     const logs = await db.priceChange.count({ where: { priceEntry: { seriesId: I.s3108 } } });
     expect(logs === before.length, `日志 ${logs} 条，应 ${before.length} 条`);
     return `${before.length} 条价格全部上调`;
@@ -56,9 +56,9 @@ export async function runMaster() {
     const r = await boss.submit(`/products/${newSeries}`, "批量生成", { thickness: "0.3", pricePerSqm: "30", taxRate: "6", widths: "10-12,15" });
     expect(r?.msg?.includes("新增 4 条"), `${r?.msg ?? r?.err}`);
     const p = await db.priceEntry.findFirstOrThrow({ where: { seriesId: newSeries, thickness: 0.3, width: 10 } });
-    expect(p.priceNoTax === 0.3 && p.priceTax === 0.318, `0.3×10：不含税 ${p.priceNoTax} 含税 ${p.priceTax}`);
+    expect(Number(p.priceNoTax) === 0.3 && Number(p.priceTax) === 0.318, `0.3×10：不含税 ${p.priceNoTax} 含税 ${p.priceTax}`);
     const fw = await db.fullWidthPrice.findFirst({ where: { seriesId: newSeries, thickness: 0.3 } });
-    expect(fw?.pricePerSqm === 30, "整幅价没保存");
+    expect(fw?.pricePerSqm.eq(30), "整幅价没保存");
     const again = await boss.submit(`/products/${newSeries}`, "批量生成", { thickness: "0.3", pricePerSqm: "40", taxRate: "6", widths: "10,11" });
     expect(again?.msg?.includes("跳过已有 2 条"), `不勾覆盖时应跳过已有：${again?.msg}`);
   });
@@ -96,11 +96,11 @@ export async function runMaster() {
     const before = await db.priceEntry.findFirstOrThrow({ where: { seriesId: I.s301, thickness: 0.25, width: 10 } });
     const preview = await boss.submit("/products/import", "解析并预览", { supplierId: String(I.mc), file });
     expect(preview?.text.includes("新系列 1") && preview.text.includes("新增价格 2") && preview.text.includes("调价 1") && preview.text.includes("不变 1"), `预览：${preview?.text.match(/新系列 \d+.{0,40}/)?.[0] ?? preview?.err}`);
-    expect((await db.priceEntry.findUniqueOrThrow({ where: { id: before.id } })).priceTax === before.priceTax, "预览阶段就改了价格");
+    expect((await db.priceEntry.findUniqueOrThrow({ where: { id: before.id } })).priceTax.eq(before.priceTax), "预览阶段就改了价格");
     const done = await boss.submitOn(preview!, "确认导入");
     expect(done?.msg?.includes("新系列 1 个") && done.msg.includes("调价 1 条"), `${done?.msg ?? done?.err}`);
     const after = await db.priceEntry.findUniqueOrThrow({ where: { id: before.id } });
-    expect(after.priceTax === 0.27 && (await db.priceChange.count({ where: { priceEntryId: before.id } })) === 1, "调价没生效或没记录");
+    expect(Number(after.priceTax) === 0.27 && (await db.priceChange.count({ where: { priceEntryId: before.id } })) === 1, "调价没生效或没记录");
     const again = await boss.submitOn(preview!, "确认导入");
     expect(again?.msg?.includes("已经导入过"), "同一份预览重复确认，被导入了两次");
     return "预览：新系列 1、新增 2、调价 1、不变 1；重复确认被拦";
@@ -109,15 +109,15 @@ export async function runMaster() {
     const n = await db.productSeries.count();
     const bad = await boss.submit("/products/import", "解析并预览", { supplierId: String(I.mc), file: new File([Buffer.from("不是表格")], "a.xlsx") });
     expect(!!bad?.err, "坏文件没有提示");
-    const none = await boss.submit("/products/import", "解析并预览", { supplierId: "", file: new File([fs.readFileSync("prisma/seed-data/mc.xlsx")], "mc.xlsx") });
+    const none = await boss.submit("/products/import", "解析并预览", { supplierId: "", file: new File([new Uint8Array(mcQuoteFixture())], "mc.xlsx") });
     expect(none?.err?.includes("请选择供应商"), `没选供应商：${none?.err}`);
     expect((await db.productSeries.count()) === n, "坏文件导入后系列数变了");
   });
-  await check("重新导入原 MC 报价单：能识别格式，绝大多数价格标为'不变'", async () => {
-    const preview = await boss.submit("/products/import", "解析并预览", { supplierId: String(I.mc), file: new File([fs.readFileSync("prisma/seed-data/mc.xlsx")], "022报价单.xlsx") });
+  await check("重新导入合成 MC 报价单：保留未改项并识别已调价项", async () => {
+    const preview = await boss.submit("/products/import", "解析并预览", { supplierId: String(I.mc), file: new File([new Uint8Array(mcQuoteFixture())], "合成报价单.xlsx") });
     const same = Number(preview?.text.match(/不变 (\d+)/)?.[1]);
     const changed = Number(preview?.text.match(/调价 (\d+)/)?.[1]);
-    expect(same >= 670 && changed <= 20, `不变 ${same}，调价 ${changed}`);
+    expect(same === 3 && changed === 4, `不变 ${same}，调价 ${changed}`);
     return `不变 ${same} 条，调价 ${changed} 条（前面测试改过的）`;
   });
 
@@ -151,7 +151,7 @@ export async function runMaster() {
     await boss.submit(`/customers/${cid}`, "设置", { seriesId: String(I.s301), markup: "1.5" });
     const saved = await boss.saveOrder("/orders/new", { customerId: cid, dueDate: "2027-01-10" }, [{ modelCode: "MC-305", seriesId: I.s301, thickness: 0.3, width: 15, color: "黑", qty: 100, price: 0.63 }]);
     const o = await db.order.findFirstOrThrow({ where: { customerId: cid }, include: { items: true } });
-    expect(o.items[0].markup === 1.5 && o.items[0].suggestedPrice === 0.63 && o.items[0].listPrice === 0.42, `系数 ${o.items[0].markup}，建议价 ${o.items[0].suggestedPrice}（${saved.err ?? ""}）`);
+    expect(o.items[0].markup === 1.5 && Number(o.items[0].suggestedPrice) === 0.63 && Number(o.items[0].listPrice) === 0.42, `系数 ${o.items[0].markup}，建议价 ${o.items[0].suggestedPrice}（${saved.err ?? ""}）`);
     return "表价 0.42 × 1.5 = 0.63";
   });
   await check("有订单的客户不能删除，并说明原因；用过的工厂不能删除", async () => {
@@ -173,11 +173,10 @@ export async function runMaster() {
     await boss.submit(`/suppliers/${s.id}`, "保存", { phone: "0757-1234567" });
     expect((await db.supplier.findUniqueOrThrow({ where: { id: s.id } })).phone === "0757-1234567", "编辑没生效");
   });
-  await check("业务员也能删客户、改工厂（没有按角色限制，记录为观察项）", async () => {
+  await check("业务员可维护客户，但无法删除客户", async () => {
     const r = await li.submit("/customers/new", "保存", { name: "E2E 业务员建的客户" });
     const id = Number(r?.url.match(/customers\/(\d+)/)?.[1]);
     const d = await li.submit(`/customers/${id}`, "删除客户");
-    expect(!!d, "业务员没有删除按钮");
-    return (await db.customer.findUnique({ where: { id } })) ? "业务员删不了" : "业务员可以删除客户：基础资料的删除没有角色限制（见报告）";
+    expect(!d && !!(await db.customer.findUnique({ where: { id } })), "业务员不应看到删除入口，客户应保留");
   });
 }

@@ -3,6 +3,12 @@ import { db } from "./db";
 import type { SeriesPriceInfo } from "./pricing";
 
 export type FormSeries = SeriesPriceInfo & { name: string; supplier: string; modelRange: string | null };
+export type FormSpec = {
+  id: number; code: string; modelCode: string; seriesId: number | null; thickness: number | null;
+  width: number | null; color: string | null; unit: string; metersPerRoll: number | null;
+  substituteId: number | null; useConditions: string | null;
+  aliases: { partyId: number; alias: string }[];
+};
 export type FormCustomer = {
   id: number;
   name: string;
@@ -16,7 +22,7 @@ export type FormCustomer = {
 };
 
 export async function loadOrderFormData(canSeeCost: boolean) {
-  const [series, customers, users, suppliers] = await Promise.all([
+  const [series, customers, users, suppliers, specs] = await Promise.all([
     db.productSeries.findMany({ where: { active: true }, include: { prices: true, fullWidths: true, supplier: true }, orderBy: { id: "asc" } }),
     db.customer.findMany({
       include: {
@@ -34,13 +40,16 @@ export async function loadOrderFormData(canSeeCost: boolean) {
     }),
     db.user.findMany({ where: { active: true }, orderBy: { id: "asc" } }),
     db.supplier.findMany({ orderBy: { id: "asc" }, select: { id: true, name: true } }),
+    db.productSpec.findMany({ where: { active: true }, orderBy: { code: "asc" }, include: {
+      aliases: { where: { partyType: "customer" }, orderBy: { id: "asc" }, select: { partyId: true, alias: true } },
+    } }),
   ]);
 
   const fSeries: FormSeries[] = series.map((s) => ({
     id: s.id, name: s.name, supplier: s.supplier.name, pricingUnit: s.pricingUnit, minWidth: s.minWidth,
     metersPerRoll: s.metersPerRoll, defaultMarkup: s.defaultMarkup,
-    prices: s.prices.map((p) => ({ thickness: p.thickness, width: p.width, priceTax: p.priceTax, priceNoTax: p.priceNoTax })),
-    fullWidths: s.fullWidths.map((f) => ({ thickness: f.thickness, pricePerSqm: f.pricePerSqm })),
+    prices: s.prices.map((p) => ({ thickness: p.thickness, width: p.width, priceTax: Number(p.priceTax), priceNoTax: p.priceNoTax == null ? null : Number(p.priceNoTax) })),
+    fullWidths: s.fullWidths.map((f) => ({ thickness: f.thickness, pricePerSqm: Number(f.pricePerSqm) })),
     modelRange: s.modelRange,
   }));
 
@@ -53,7 +62,7 @@ export async function loadOrderFormData(canSeeCost: boolean) {
         const k = `${it.modelCode}|${it.thickness}|${it.width}|${it.color}`;
         if (seen.has(k)) continue;
         seen.add(k);
-        recent.push({ modelCode: it.modelCode, seriesId: it.seriesId, thickness: it.thickness, width: it.width, color: it.color, price: it.price, unit: it.unit, date: o.receivedAt.toISOString().slice(0, 10), orderNo: o.no });
+        recent.push({ modelCode: it.modelCode, seriesId: it.seriesId, thickness: it.thickness, width: it.width, color: it.color, price: Number(it.price), unit: it.unit, date: o.receivedAt.toISOString().slice(0, 10), orderNo: o.no });
       }
     }
     return {
@@ -70,11 +79,11 @@ export async function loadOrderFormData(canSeeCost: boolean) {
   if (!canSeeCost) {
     for (const s of fSeries) {
       const k = s.defaultMarkup;
-      s.prices = s.prices.map((p) => ({ ...p, priceTax: p.priceTax * k, priceNoTax: p.priceNoTax == null ? null : p.priceNoTax * k }));
-      s.fullWidths = s.fullWidths.map((f) => ({ ...f, pricePerSqm: f.pricePerSqm * k }));
+      s.prices = s.prices.map((p) => ({ ...p, priceTax: Number(p.priceTax) * k, priceNoTax: p.priceNoTax == null ? null : Number(p.priceNoTax) * k }));
+      s.fullWidths = s.fullWidths.map((f) => ({ ...f, pricePerSqm: Number(f.pricePerSqm) * k }));
       for (const c of fCustomers) if (c.markups[s.id]) c.markups[s.id] = c.markups[s.id] / k;
       s.defaultMarkup = 1;
     }
   }
-  return { series: fSeries, customers: fCustomers, suppliers, users: users.map((u) => ({ id: u.id, name: u.name, roles: u.roles })) };
+  return { series: fSeries, customers: fCustomers, suppliers, specs: specs.filter(x => fSeries.some(s => s.id === x.seriesId)) as FormSpec[], users: users.map((u) => ({ id: u.id, name: u.name, roles: u.roles })) };
 }

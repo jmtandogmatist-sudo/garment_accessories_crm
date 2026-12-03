@@ -2,7 +2,8 @@ import fs from "fs";
 import { ImageResponse } from "next/og";
 import { getUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { COMPANY } from "@/lib/company";
+import { confirmationFields, confirmationView } from "@/lib/orderConfirmation";
+import { sampleEnvironmentLabel } from "@/lib/environment";
 import { fmtDateFull } from "@/lib/dates";
 import { fmtNum, spec } from "@/lib/orders";
 import { parseId } from "@/lib/params";
@@ -43,14 +44,17 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const id = parseId((await params).id);
   if (!id) return new Response("订单不存在", { status: 404 });
 
-  const o = await db.order.findUnique({
-    where: { id },
-    include: { customer: true, factory: true, sales: true, items: { orderBy: { sort: "asc" } } },
-  });
-  if (!o) return new Response("订单不存在", { status: 404 });
-
-  const total = o.items.reduce((a, it) => a + it.amount, 0);
-  const notes = o.items.filter((it) => it.mismatchReason).map((it) => `${it.modelCode}：${it.mismatchReason}，请核对`);
+  const order = await db.order.findUnique({ where: { id }, select: confirmationFields });
+  if (!order) return new Response("订单不存在", { status: 404 });
+  const version = new URL(req.url).searchParams.get("version");
+  const archive = version || order.confirmSentAt ? await db.orderConfirmation.findFirst({
+    where: { orderId: id, ...(version ? { version: parseId(version) ?? -1 } : { sentAt: order.confirmSentAt! }) },
+  }) : null;
+  if (version && !archive) return new Response("确认单版本不存在", { status: 404 });
+  const o = confirmationView(order, archive?.snapshot);
+  const company = o.company;
+  const total = o.total;
+  const notes = o.items.filter((it) => it.mismatchReason).map((it) => `${it.customerAlias ? `${it.modelCode} / ${it.customerAlias}` : it.modelCode}：${it.mismatchReason}，请核对`);
   const fontData = loadFont();
   const width = 820;
   // 按明细和备注条数动态计算画布高度，避免长订单被裁切
@@ -84,7 +88,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           }}
         >
           <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-            <div style={{ display: "flex", fontSize: 28, fontWeight: 700 }}>{COMPANY.name} · 订单确认单</div>
+            <div style={{ display: "flex", fontSize: 28, fontWeight: 700 }}>{company.name} · 订单确认单</div>
+            {sampleEnvironmentLabel() && <div style={{ display: "flex", fontSize: 18, color: "#fde68a" }}>{sampleEnvironmentLabel()} · 模拟单据</div>}
             <div style={{ display: "flex", fontSize: 18, color: "#B8D4DF" }}>
               单号 {o.no} · 制单日期 {fmtDateFull(o.madeAt ?? o.receivedAt)}
             </div>
@@ -155,7 +160,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
                 borderBottom: "1px solid #E5ECEF",
               }}
             >
-              <div style={{ display: "flex", width: "22%", fontSize: 22, fontWeight: 700, color: "#12304A" }}>{it.modelCode}</div>
+              <div style={{ display: "flex", width: "22%", fontSize: 22, fontWeight: 700, color: "#12304A" }}>{it.customerAlias ? `${it.modelCode} / ${it.customerAlias}` : it.modelCode}</div>
               <div style={{ display: "flex", width: "24%", fontWeight: 600 }}>{spec(it)}</div>
               <div style={{ display: "flex", width: "14%" }}>{it.color || "—"}</div>
               <div style={{ display: "flex", flexDirection: "column", width: "24%" }}>
@@ -167,7 +172,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
                   <div style={{ display: "flex", fontSize: 14, color: "#64748B" }}>（{fmtNum(it.meters)}米）</div>
                 ) : null}
               </div>
-              <div style={{ display: "flex", width: "16%", justifyContent: "flex-end", fontWeight: 600 }}>{it.price}</div>
+              <div style={{ display: "flex", width: "16%", justifyContent: "flex-end", fontWeight: 600 }}>{it.price.toString()}</div>
             </div>
           ))}
 
@@ -230,10 +235,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
               {o.customer.termDays ? ` ${o.customer.termDays} 天` : ""}
             </div>
             <div style={{ display: "flex" }}>
-              业务员：{o.sales?.name ?? "—"} · {COMPANY.phone}
+              业务员：{o.sales?.name ?? "—"} · {company.phone}
             </div>
           </div>
-          <div style={{ display: "flex" }}>地址：{COMPANY.address}</div>
+          <div style={{ display: "flex" }}>地址：{company.address}</div>
         </div>
 
         <div

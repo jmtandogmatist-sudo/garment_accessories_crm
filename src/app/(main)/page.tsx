@@ -76,6 +76,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="text-[11px] font-semibold tracking-wider text-[#00A6A6] uppercase">Delivery Operations</div>
+          <Link href="/tasks?view=逾期" className="link text-xs">跟进任务 · 逾期</Link>
           <h1 className="mt-0.5 text-xl font-semibold tracking-tight text-[#12304A]">交期风险看板</h1>
           <div className="sub mt-0.5">今天 {fmtDateFull(now)}（周{WEEK[new Date(todayKey).getDay()]}）· 交期前 3 天变黄，过交期未发完变红 · 按 ⌘K 全局快搜</div>
         </div>

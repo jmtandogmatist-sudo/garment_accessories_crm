@@ -4,7 +4,7 @@ export const OUR_COMPANY = "北京衣凡达服装贸易有限公司";
 
 export const COMPANY = {
   name: OUR_COMPANY,
-  address: "北京市朝阳区xxxx",
-  phone: "待补充",
+  address: process.env.COMPANY_ADDRESS?.trim() || "北京市朝阳区xxxx",
+  phone: process.env.COMPANY_PHONE?.trim() || "待补充",
   logoText: "LOGO",
 };

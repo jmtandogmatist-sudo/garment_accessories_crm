@@ -11,7 +11,7 @@ const which = process.argv[2] === "test" ? "test" : "dev";
 const datasourceUrl = which === "test" ? process.env.TEST_DATABASE_URL : process.env.DATABASE_URL;
 if (!datasourceUrl) throw new Error(`缺少 ${which === "test" ? "TEST_DATABASE_URL" : "DATABASE_URL"}`);
 const db = new PrismaClient({ datasourceUrl });
-const uploadDir = path.resolve(which === "test" ? "uploads-test" : "uploads");
+const uploadDir = path.resolve(process.env.UPLOAD_DIR || (which === "test" ? "uploads-test" : "uploads"));
 
 type Finding = { rule: string; ok: boolean; checked: number; bad: string[] };
 const out: Finding[] = [];
@@ -31,8 +31,8 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
   // 1 金额
   const items = orders.flatMap((o) => o.items.map((it) => ({ o, it })));
-  rule("订单明细金额 = 数量 × 单价（按盘时换算成米）", items.length, items.filter(({ it }) => !near(it.amount, r2((it.unit === "盘" ? it.meters ?? 0 : it.qty) * it.price))).map(({ o, it }) => `${o.no} ${it.modelCode}：金额 ${it.amount}，应为 ${r2((it.unit === "盘" ? it.meters ?? 0 : it.qty) * it.price)}`));
-  rule("单价、数量、金额没有负数", items.length, items.filter(({ it }) => it.price < 0 || it.qty <= 0 || it.amount < 0).map(({ o, it }) => `${o.no} ${it.modelCode}：单价 ${it.price}，数量 ${it.qty}，金额 ${it.amount}`));
+  rule("订单明细金额 = 数量 × 单价（按盘时换算成米）", items.length, items.filter(({ it }) => !near(Number(it.amount), r2((it.unit === "盘" ? it.meters ?? 0 : it.qty) * Number(it.price)))).map(({ o, it }) => `${o.no} ${it.modelCode}：金额 ${it.amount}，应为 ${r2((it.unit === "盘" ? it.meters ?? 0 : it.qty) * Number(it.price))}`));
+  rule("单价、数量、金额没有负数", items.length, items.filter(({ it }) => it.price.isNegative() || it.qty <= 0 || it.amount.isNegative()).map(({ o, it }) => `${o.no} ${it.modelCode}：单价 ${it.price}，数量 ${it.qty}，金额 ${it.amount}`));
   // 2 发货不超订单
   rule("已发货数量不超过订单数量", items.length, items.filter(({ o, it }) => shipped(o, it.id) > it.qty + 1e-6).map(({ o, it }) => `${o.no} ${it.modelCode}：订 ${it.qty}${it.unit}，发了 ${shipped(o, it.id)}${it.unit}`));
   // 3 状态与发货一致
@@ -76,7 +76,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
   rule("经我方仓库的到货都有对应的入库记录", whArr.length, whArr.filter(({ pi }) => !moves.some((m) => m.purchaseItemId === pi.id && m.direction === "in")).map(({ p, pi }) => `${p.no} ${pi.modelCode}`));
   // 7 对账
   const sts = await db.statement.findMany({ include: { lines: true, payments: true } });
-  rule("对账单金额 = 明细合计", sts.length, sts.filter((s) => !near(s.amount, s.lines.reduce((a, l) => a + l.amount, 0), 0.005)).map((s) => `${s.no}：${s.amount} ≠ ${r2(s.lines.reduce((a, l) => a + l.amount, 0))}`));
+  rule("对账单金额 = 明细合计", sts.length, sts.filter((s) => !near(Number(s.amount), s.lines.reduce((a, l) => a + Number(l.amount), 0), 0.005)).map((s) => `${s.no}：${s.amount} ≠ ${r2(s.lines.reduce((a, l) => a + Number(l.amount), 0))}`));
   const liveLines = sts.filter((s) => s.status !== "已作废").flatMap((s) => s.lines.map((l) => ({ s, l })));
   const dup = new Map<number, string[]>();
   for (const { s, l } of liveLines) if (l.shipmentItemId) dup.set(l.shipmentItemId, [...(dup.get(l.shipmentItemId) ?? []), s.no]);
@@ -85,7 +85,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
   for (const { l } of liveLines) if (l.purchaseItemId) billed.set(l.purchaseItemId, (billed.get(l.purchaseItemId) ?? 0) + (l.qty ?? 0));
   const allPi = await db.purchaseItem.findMany();
   rule("供应商对账数量不超过实际到货数量", billed.size, [...billed].filter(([k, v]) => v > (allPi.find((p) => p.id === k)?.arrivedQty ?? 0) + 1e-6).map(([k, v]) => `采购明细 #${k}：对账 ${v}，到货 ${allPi.find((p) => p.id === k)?.arrivedQty}`));
-  rule("收付款合计不超过对账单金额", sts.length, sts.filter((s) => s.status !== "已作废" && s.payments.reduce((a, p) => a + p.amount, 0) > Math.max(0, s.amount) + 0.005).map((s) => `${s.no}：金额 ${s.amount}，已收付 ${s.payments.reduce((a, p) => a + p.amount, 0)}`));
+  rule("收付款合计不超过对账单金额", sts.length, sts.filter((s) => s.status !== "已作废" && s.payments.reduce((a, p) => a + Number(p.amount), 0) > Math.max(0, Number(s.amount)) + 0.005).map((s) => `${s.no}：金额 ${s.amount}，已收付 ${s.payments.reduce((a, p) => a + Number(p.amount), 0)}`));
   rule("草稿 / 作废的对账单上没有收付款", sts.length, sts.filter((s) => ["草稿", "已作废"].includes(s.status) && s.payments.length > 0).map((s) => `${s.no}（${s.status}）`));
   // 8 退换货
   const rets = orders.filter((o) => o.kind === "退换货");
@@ -105,4 +105,5 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
   fs.mkdirSync("tests/results", { recursive: true });
   fs.writeFileSync(`tests/results/check-${which}.json`, JSON.stringify({ at: new Date().toISOString(), db: which, counts: { orders: orders.length, moves: moves.length, statements: sts.length, attachments: atts.length, users: users.length }, rules: out }, null, 2));
   await db.$disconnect();
+  process.exitCode = bad ? 1 : 0;
 })();

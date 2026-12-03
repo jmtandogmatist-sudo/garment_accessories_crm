@@ -3,6 +3,7 @@ import { KINDS, isImage, type OwnerType } from "@/lib/files";
 import { fmtDateTime } from "@/lib/dates";
 import { deleteAttachment } from "@/actions/attachments";
 import ConfirmButton from "./ConfirmButton";
+import { requireUser } from "@/lib/auth";
 
 const size = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.ceil(n / 1024)}KB`);
 
@@ -10,6 +11,7 @@ const size = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}M
 export default async function Attachments({ ownerType, ownerId, back, title = "附件", defaultKind = "照片", kinds = KINDS }: {
   ownerType: OwnerType; ownerId: number; back: string; title?: string; defaultKind?: string; kinds?: string[];
 }) {
+  const user = await requireUser();
   const list = await db.attachment.findMany({ where: { ownerType, ownerId }, orderBy: { createdAt: "asc" } });
   const users = await db.user.findMany({ where: { id: { in: list.map((a) => a.userId ?? 0) } } });
   return (
@@ -32,7 +34,7 @@ export default async function Attachments({ ownerType, ownerId, back, title = "�
                 <div className="sub">{users.find((x) => x.id === a.userId)?.name ?? ""} {fmtDateTime(a.createdAt)}</div>
                 <div className="flex gap-3 pt-0.5">
                   <a href={`/api/files/${a.id}?dl=1`} className="link">下载</a>
-                  <form action={deleteAttachment.bind(null, a.id, back)}><ConfirmButton className="text-red-500" message={`删除附件 ${a.fileName}？`}>删除</ConfirmButton></form>
+                  {(user.isAdmin || a.userId === user.id) && <form action={deleteAttachment.bind(null, a.id, back)}><ConfirmButton className="text-red-500" message={`删除附件 ${a.fileName}？`}>删除</ConfirmButton></form>}
                 </div>
               </div>
             </div>

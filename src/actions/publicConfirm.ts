@@ -47,9 +47,14 @@ export async function submitPublicConfirm(token: string, formData: FormData) {
         // 已确认则幂等跳转
         return;
       }
+      const confirmedAt = new Date();
       await tx.order.update({
         where: { id: o.id },
-        data: { status: "已确认", confirmedAt: new Date(), confirmedBy: `${confirmedBy}（在线确认）`, confirmNote },
+        data: { status: "已确认", confirmedAt, confirmedBy: `${confirmedBy}（在线确认）`, confirmNote },
+      });
+      if (o.confirmSentAt) await tx.orderConfirmation.updateMany({
+        where: { orderId: o.id, sentAt: o.confirmSentAt },
+        data: { confirmedAt, confirmedBy, confirmNote, channel: "在线确认" },
       });
       await tx.followUp.create({
         data: {

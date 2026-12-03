@@ -21,7 +21,7 @@ export const SIGN_WAIT_DAYS = 3; // 全部发货后多久没签收要提醒
 
 /** 按规则算出当前所有提醒（不存库，每次实时计算） */
 export async function computeReminders(now = new Date()): Promise<Reminder[]> {
-  const [orders, issues, inquiries, users, statements, customers, suppliers, lots, safety] = await Promise.all([
+  const [orders, issues, inquiries, users, statements, customers, suppliers, lots, safety, tasks] = await Promise.all([
     db.order.findMany({
       where: { status: { notIn: CLOSED } },
       select: {
@@ -51,6 +51,7 @@ export async function computeReminders(now = new Date()): Promise<Reminder[]> {
     db.supplier.findMany({ select: { id: true, name: true } }),
     stockLots(),
     db.safetyStock.findMany(),
+    db.workTask.findMany({ where: { status: { not: "已验证" } } }),
   ]);
   const name = (ids: (number | null)[]) => [...new Set(ids.filter(Boolean))].map((i) => users.find((u) => u.id === i)?.name).filter(Boolean).join(" / ") || "未指定";
   const out: Reminder[] = [];
@@ -87,7 +88,7 @@ export async function computeReminders(now = new Date()): Promise<Reminder[]> {
   // 对账：应收逾期（提醒业务员和财务）、应付 3 天内到期（提醒财务）
   const finance = users.filter((u) => /老板|财务/.test(u.roles)).map((u) => u.id);
   for (const st of statements) {
-    const left = st.amount - st.payments.reduce((a, p) => a + p.amount, 0);
+    const left = Number(st.amount) - st.payments.reduce((a, p) => a + Number(p.amount), 0);
     if (left <= 0.005 || !st.dueDate) continue;
     const d = dayDiff(st.dueDate, now);
     if (st.partyType === "customer" && d < 0) {
@@ -132,10 +133,18 @@ export async function computeReminders(now = new Date()): Promise<Reminder[]> {
     out.push({ level: d < 0 ? "red" : "yel", kind: "库存临期", key: `exp:${l.warehouseId}:${skuKey(l)}:${l.batchNo}`, title: `${skuLabel(l)} 批次 ${l.batchNo} 还有 ${Math.round(l.qty * 100) / 100}${l.unit}，${d < 0 ? `已过期 ${-d} 天` : `${d} 天后到期`}`, detail: d < 0 ? "过期胶条不要再发给客户，请处理（报废 / 退供应商）" : "优先安排使用", href: `/inventory?view=lot&q=${encodeURIComponent(l.batchNo)}`, ownerIds: keepers, ownerNames: name(keepers) });
   }
 
+  for (const t of tasks) {
+    const left = dayDiff(t.dueDate, now);
+    const verifying = t.status === "待验证";
+    if (!verifying && left > 3) continue;
+    const ownerIds = [verifying ? t.assignedBy : t.ownerId];
+    out.push({ key: `task:${t.id}`, kind: "跟进任务", level: left < 0 ? "red" : "yel",
+      href: `/tasks?id=${t.id}`, title: `${t.title} · ${t.status}`, detail: `截止 ${fmtDateFull(t.dueDate)}`, ownerIds, ownerNames: name(ownerIds) });
+  }
   return out.sort((a, b) => (a.level === b.level ? 0 : a.level === "red" ? -1 : 1));
 }
 
-export const KIND_ORDER = ["订单逾期", "退货逾期未到", "接单未制单", "生产问题", "官网新线索", "应收逾期", "3 天内到期", "客户未确认", "未下采购", "未签收", "应付到期", "库存不足", "库存临期"];
+export const KIND_ORDER = ["跟进任务", "订单逾期", "退货逾期未到", "接单未制单", "生产问题", "官网新线索", "应收逾期", "3 天内到期", "客户未确认", "未下采购", "未签收", "应付到期", "库存不足", "库存临期"];
 
 // ---------- 设置 ----------
 export type NotifySettings = {

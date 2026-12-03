@@ -28,6 +28,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
           <p className="sub">{series.length} 个系列{inactive && !showAll ? `（另有 ${inactive} 个已停用）` : ""}。价格随时可改，改价不影响已下的订单，并保留调价记录。</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link href="/products/specs" className="btn">规格与别名</Link>
           <form className="flex gap-2"><input name="q" defaultValue={q} className="input w-56" placeholder="型号 / 系列名，如 MC-305" /><button className="btn">搜索</button></form>
           {inactive > 0 && <Link href={showAll ? "/products" : "/products?all=1"} className="btn">{showAll ? "隐藏已停用" : "显示已停用"}</Link>}
           {u.canSeeCost && <>
