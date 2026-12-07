@@ -106,8 +106,7 @@ jobs:
           cp /etc/garment-crm/prod.env "$REL/.env"
           chmod 600 "$REL/.env"
 
-          set -a; source /etc/garment-crm/prod.env; set +a
-          (cd "$REL" && npx --no-install prisma migrate deploy)
+          DATABASE_URL="$(node --env-file=/etc/garment-crm/prod.env -p 'process.env.DATABASE_URL')" sh -c 'cd "$1" && npx --no-install prisma migrate deploy' _ "$REL"
 
           rollback() {
             if [[ -n "$PREV" && -d "$PREV" ]]; then
@@ -175,8 +174,7 @@ jobs:
           cp /etc/garment-crm/prod.env "$REL/.env"
           chmod 600 "$REL/.env"
 
-          set -a; source /etc/garment-crm/prod.env; set +a
-          (cd "$REL" && npx --no-install prisma migrate deploy)
+          DATABASE_URL="$(node --env-file=/etc/garment-crm/prod.env -p 'process.env.DATABASE_URL')" sh -c 'cd "$1" && npx --no-install prisma migrate deploy' _ "$REL"
 
           rollback() {
             if [[ -n "$PREV" && -d "$PREV" ]]; then

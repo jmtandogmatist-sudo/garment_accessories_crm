@@ -43,8 +43,10 @@ npm ci --no-audit --no-fund
 npx prisma generate
 SESSION_SECRET=build-placeholder-0123456789abcdef0123456789abcdef npm run build
 
-set -a; source /etc/garment-crm/prod.env; set +a
-npx prisma migrate deploy
+DATABASE_URL="$(node --env-file=/etc/garment-crm/prod.env -p 'process.env.DATABASE_URL')" npx prisma migrate deploy
+if [[ -f scripts/normalize-products.ts ]]; then
+  node --env-file=/etc/garment-crm/prod.env --import tsx scripts/normalize-products.ts
+fi
 
 rollback() {
   echo "[remote] Deploy failed! Rolling back to ${PREV:-none}..." >&2
