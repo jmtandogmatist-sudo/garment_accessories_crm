@@ -3,6 +3,7 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { db } from "./db";
+import { createOssStorageAdapter, readOssConfigFromEnv } from "./oss";
 
 /** 附件存放目录：默认 system/uploads，可用 UPLOAD_DIR 环境变量改 */
 export const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || "uploads");
@@ -59,9 +60,13 @@ class LocalStorageAdapter implements StorageAdapter {
 }
 
 const localAdapter = new LocalStorageAdapter();
+let cachedOssAdapter: StorageAdapter | null = null;
 
 export function getStorage(): StorageAdapter {
-  // 未来可扩展：if (process.env.STORAGE_DRIVER === "oss") return ossAdapter;
+  if (process.env.STORAGE_DRIVER === "oss") {
+    if (!cachedOssAdapter) cachedOssAdapter = createOssStorageAdapter(readOssConfigFromEnv());
+    return cachedOssAdapter;
+  }
   return localAdapter;
 }
 

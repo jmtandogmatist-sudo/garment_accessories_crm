@@ -1,7 +1,6 @@
-import { catalogPath, findPublicProduct, productCategories } from "@/lib/publicCatalog";
+import { catalogPath, findPublicProduct, listPublicHighlights, productCategories } from "@/lib/publicCatalog";
 import Image from "next/image";
 import Link from "next/link";
-import { db } from "@/lib/db";
 import { createInquiry } from "@/actions/inquiries";
 import { OUR_COMPANY } from "@/lib/company";
 import styles from "./website.module.css";
@@ -43,15 +42,10 @@ const KNOWLEDGE = [
 export default async function WebsitePage({ searchParams }: { searchParams: Promise<{ sent?: string; error?: string; product?: string; reference?: string }> }) {
   const { sent, error, product, reference } = await searchParams;
   const inquiryProduct = product ? await findPublicProduct(product) : null;
-  // 官网仅消费经过审核的公开发布副本（PublishedContent），永不查询 CRM 核心业务表；异常时优雅降级到默认静态介绍
+  // 官网仅消费经过审核的公开发布副本（PublishedContent，60s 缓存 + 发布即时失效），永不查询 CRM 核心业务表；异常时优雅降级到默认静态介绍
   let published: { id: number; kind: string; title: string; tag: string | null; summary: string }[] = [];
   try {
-    published = await db.publishedContent.findMany({
-      where: { status: "已发布" },
-      select: { id: true, kind: true, title: true, tag: true, summary: true },
-      orderBy: [{ sort: "asc" }, { publishedAt: "desc" }],
-      take: 24,
-    });
+    published = await listPublicHighlights();
   } catch {
     published = [];
   }

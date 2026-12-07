@@ -1,0 +1,201 @@
+name: Release Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Deploy target"
+        required: true
+        default: "hk-live"
+        type: choice
+        options:
+          - hk-live
+          - bj-standby
+          - both
+  push:
+    tags:
+      - "v*.*.*"
+
+concurrency:
+  group: deploy-${{ github.event.inputs.target || 'tag' }}
+  cancel-in-progress: false
+
+jobs:
+  build-artifact:
+    name: Build Linux x86_64 Release Artifact
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install, test & build
+        env:
+          SESSION_SECRET: ci-build-placeholder-secret-0123456789abcdef0123456789abcdef
+        run: |
+          npm ci
+          npx prisma generate
+          npm run lint
+          npm run test:unit
+          npm run build
+          rm -rf node_modules
+          npm ci --omit=dev --omit=peer --ignore-scripts
+          npx prisma generate
+
+      - name: Package immutable release tarball
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          tar --exclude='.git' --exclude='uploads*' --exclude='.env' --exclude='.local-postgres' \
+            -czf "/tmp/garment-crm-${SHORT_SHA}.tar.gz" \
+            .next public prisma scripts package.json package-lock.json next.config.ts node_modules
+          echo "sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+        id: pkg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: garment-crm-release
+          path: /tmp/garment-crm-*.tar.gz
+          retention-days: 7
+    outputs:
+      sha: ${{ steps.pkg.outputs.sha }}
+
+  deploy-hk:
+    name: Deploy to Hong Kong ECS (preview.yifanda.cc)
+    needs: build-artifact
+    if: github.event_name == 'push' || inputs.target == 'hk-live' || inputs.target == 'both'
+    runs-on: ubuntu-latest
+    environment: hk-live
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: garment-crm-release
+          path: /tmp
+
+      - name: Atomic release with pre-deploy backup & auto-rollback
+        env:
+          SSH_KEY: ${{ secrets.ECS_HK_SSH_KEY }}
+          SSH_HOST: ${{ secrets.ECS_HK_HOST }}
+          SSH_USER: ${{ secrets.ECS_HK_USER || 'admin' }}
+          SHA: ${{ needs.build-artifact.outputs.sha }}
+        run: |
+          if [[ -z "$SSH_KEY" || -z "$SSH_HOST" ]]; then
+            echo "Configure secrets ECS_HK_SSH_KEY and ECS_HK_HOST in GitHub repository settings first." >&2
+            exit 1
+          fi
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          scp -i ~/.ssh/deploy_key "/tmp/garment-crm-${SHA}.tar.gz" "${SSH_USER}@${SSH_HOST}:/tmp/garment-crm-${SHA}.tar.gz"
+          ssh -i ~/.ssh/deploy_key "${SSH_USER}@${SSH_HOST}" bash -s "$SHA" <<'REMOTE'
+          set -euo pipefail
+          SHA="$1"
+          STAMP=$(date +%Y%m%d-%H%M%S)
+          REL="/opt/garment-crm-releases/${STAMP}-${SHA}"
+          CUR="/opt/garment-crm-current"
+          PREV=$(readlink -f "$CUR" 2>/dev/null || true)
+
+          # Pre-deploy backup
+          sudo systemctl start garment-crm-backup.service || true
+
+          mkdir -p "$REL"
+          tar -xzf "/tmp/garment-crm-${SHA}.tar.gz" -C "$REL"
+          rm -f "/tmp/garment-crm-${SHA}.tar.gz"
+          cp /etc/garment-crm/prod.env "$REL/.env"
+          chmod 600 "$REL/.env"
+
+          set -a; source /etc/garment-crm/prod.env; set +a
+          (cd "$REL" && npx --no-install prisma migrate deploy)
+
+          rollback() {
+            if [[ -n "$PREV" && -d "$PREV" ]]; then
+              ln -sfn "$PREV" "$CUR"
+              sudo systemctl restart garment-crm
+            fi
+          }
+          trap rollback ERR
+
+          ln -sfn "$REL" "$CUR"
+          sudo systemctl restart garment-crm
+          for _ in {1..20}; do
+            if curl -fsS --max-time 3 http://127.0.0.1:3000/api/health | grep -q '"status":"ok"'; then
+              trap - ERR
+              echo "Deploy to HK succeeded: $REL"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Health check failed after restart" >&2
+          exit 1
+          REMOTE
+
+  deploy-bj:
+    name: Deploy to Beijing ECS (standby / future yifanda.cc)
+    needs: build-artifact
+    if: inputs.target == 'bj-standby' || inputs.target == 'both'
+    runs-on: ubuntu-latest
+    environment: bj-standby
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: garment-crm-release
+          path: /tmp
+
+      - name: Atomic release with pre-deploy backup & auto-rollback
+        env:
+          SSH_KEY: ${{ secrets.ECS_BJ_SSH_KEY }}
+          SSH_HOST: ${{ secrets.ECS_BJ_HOST }}
+          SSH_USER: ${{ secrets.ECS_BJ_USER || 'admin' }}
+          SHA: ${{ needs.build-artifact.outputs.sha }}
+        run: |
+          if [[ -z "$SSH_KEY" || -z "$SSH_HOST" ]]; then
+            echo "Configure secrets ECS_BJ_SSH_KEY and ECS_BJ_HOST in GitHub repository settings first." >&2
+            exit 1
+          fi
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          scp -i ~/.ssh/deploy_key "/tmp/garment-crm-${SHA}.tar.gz" "${SSH_USER}@${SSH_HOST}:/tmp/garment-crm-${SHA}.tar.gz"
+          ssh -i ~/.ssh/deploy_key "${SSH_USER}@${SSH_HOST}" bash -s "$SHA" <<'REMOTE'
+          set -euo pipefail
+          SHA="$1"
+          STAMP=$(date +%Y%m%d-%H%M%S)
+          REL="/opt/garment-crm-releases/${STAMP}-${SHA}"
+          CUR="/opt/garment-crm-current"
+          PREV=$(readlink -f "$CUR" 2>/dev/null || true)
+
+          sudo systemctl start garment-crm-backup.service || true
+
+          mkdir -p "$REL"
+          tar -xzf "/tmp/garment-crm-${SHA}.tar.gz" -C "$REL"
+          rm -f "/tmp/garment-crm-${SHA}.tar.gz"
+          cp /etc/garment-crm/prod.env "$REL/.env"
+          chmod 600 "$REL/.env"
+
+          set -a; source /etc/garment-crm/prod.env; set +a
+          (cd "$REL" && npx --no-install prisma migrate deploy)
+
+          rollback() {
+            if [[ -n "$PREV" && -d "$PREV" ]]; then
+              ln -sfn "$PREV" "$CUR"
+              sudo systemctl restart garment-crm
+            fi
+          }
+          trap rollback ERR
+
+          ln -sfn "$REL" "$CUR"
+          sudo systemctl restart garment-crm
+          for _ in {1..20}; do
+            if curl -fsS --max-time 3 http://127.0.0.1:3000/api/health | grep -q '"status":"ok"'; then
+              trap - ERR
+              echo "Deploy to BJ succeeded: $REL"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Health check failed after restart" >&2
+          exit 1
+          REMOTE

@@ -1,0 +1,121 @@
+name: CI Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, Test, DB Consistency & Build
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: crm
+          POSTGRES_PASSWORD: ci-test-password
+          POSTGRES_DB: garment_crm_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U crm -d garment_crm_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DATABASE_URL: postgresql://crm:ci-test-password@127.0.0.1:5432/garment_crm?schema=public
+      TEST_DATABASE_URL: postgresql://crm:ci-test-password@127.0.0.1:5432/garment_crm_test?schema=public
+      SESSION_SECRET: ci-ephemeral-session-secret-0123456789abcdef0123456789abcdef
+      DISABLE_REMINDERS: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Lint
+        run: npm run lint
+
+      - name: TypeScript type check
+        run: npx tsc --noEmit
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Apply migrations, seed test DB & verify invariants
+        run: |
+          npm run test:db
+          npx tsx tests/check-data.ts test
+
+      - name: Production build
+        run: npm run build
+
+  docker:
+    name: Docker Image Build (and optional ACR Push)
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve ACR push config
+        id: acr
+        env:
+          ACR_REGISTRY: ${{ secrets.ACR_REGISTRY }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+          ACR_REPOSITORY: ${{ secrets.ACR_REPOSITORY }}
+        run: |
+          if [[ "${GITHUB_REF}" == "refs/heads/main" && -n "${ACR_REGISTRY}" && -n "${ACR_USERNAME}" && -n "${ACR_PASSWORD}" ]]; then
+            REPO="${ACR_REPOSITORY:-yifanda/garment-crm}"
+            SHORT_SHA="${GITHUB_SHA::7}"
+            echo "push=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "tags<<EOF"
+              echo "${ACR_REGISTRY}/${REPO}:sha-${SHORT_SHA}"
+              echo "${ACR_REGISTRY}/${REPO}:latest"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "push=false" >> "$GITHUB_OUTPUT"
+            echo "tags=garment-crm:ci" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Alibaba Cloud ACR
+        if: steps.acr.outputs.push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Build Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: ${{ steps.acr.outputs.push == 'true' }}
+          tags: ${{ steps.acr.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

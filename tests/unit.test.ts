@@ -17,6 +17,7 @@ import { parseId } from "../src/lib/params";
 import { checkRateLimit } from "../src/lib/rateLimit";
 import { can, rolePermissions } from "../src/lib/policy";
 import { makeConfirmToken, verifyConfirmToken } from "../src/lib/confirmToken";
+import { buildOssUrl, normalizeOssKey, readOssConfigFromEnv, signOssRequest } from "../src/lib/oss";
 import { mcQuoteFixture, yayinQuoteFixture } from "../prisma/quote-fixtures";
 
 const mc = parseMcWorkbook(mcQuoteFixture());
@@ -235,5 +236,39 @@ describe("其他", () => {
     assert.equal(verifyConfirmToken("bad.token"), null);
     const expired = makeConfirmToken(42, 1700000000000, -1000);
     assert.equal(verifyConfirmToken(expired), null);
+  });
+  test("阿里云 OSS 存储适配器：路径规范化、签名与环境变量校验", () => {
+    assert.equal(normalizeOssKey("2026-12/abc.png", "crm-uploads/"), "crm-uploads/2026-12/abc.png");
+    assert.throws(() => normalizeOssKey("../secret.env"), /invalid storage key/);
+    assert.equal(
+      buildOssUrl({ bucket: "yifanda-private", endpoint: "oss-cn-beijing.aliyuncs.com", secure: true }, "uploads/2026-12/a b.png"),
+      "https://yifanda-private.oss-cn-beijing.aliyuncs.com/uploads/2026-12/a%20b.png",
+    );
+    const sig = signOssRequest({
+      method: "PUT",
+      bucket: "example-bucket",
+      objectKey: "uploads/test.pdf",
+      date: "Mon, 07 Dec 2026 08:00:00 GMT",
+      contentType: "application/pdf",
+      accessKeyId: "LTAI5tTestKey",
+      accessKeySecret: "test-secret-value",
+    });
+    assert.ok(sig.startsWith("OSS LTAI5tTestKey:"));
+    assert.throws(() => readOssConfigFromEnv({}), /STORAGE_DRIVER=oss/);
+    const cfg = readOssConfigFromEnv({
+      OSS_BUCKET: "yifanda-bucket",
+      OSS_REGION: "cn-hongkong",
+      OSS_ACCESS_KEY_ID: "ak",
+      OSS_ACCESS_KEY_SECRET: "sk",
+      OSS_PREFIX: "prod/uploads",
+    });
+    assert.deepEqual(cfg, {
+      bucket: "yifanda-bucket",
+      endpoint: "oss-cn-hongkong.aliyuncs.com",
+      accessKeyId: "ak",
+      accessKeySecret: "sk",
+      prefix: "prod/uploads",
+      secure: true,
+    });
   });
 });
