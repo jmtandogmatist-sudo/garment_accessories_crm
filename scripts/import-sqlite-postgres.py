@@ -7,6 +7,7 @@ to select an empty, migrated target database.
 import argparse
 from collections import Counter
 import datetime as dt
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,7 @@ def ident(value):
     return '"' + value.replace('"', '""') + '"'
 
 
-def pg_value(value, data_type, table, column):
+def pg_value(value, data_type, table, column, numeric_scale):
     if value is None:
         return None
     if table == "Experiment" and column == "executor" and value == LEGACY_COMPANY:
@@ -37,18 +38,23 @@ def pg_value(value, data_type, table, column):
         value = bool(value)
     elif data_type in ("double precision", "real"):
         value = float(value)
+    elif data_type == "numeric" and numeric_scale is not None:
+        value = Decimal(str(value)).quantize(Decimal(1).scaleb(-numeric_scale), rounding=ROUND_HALF_UP)
+        if value.is_zero():
+            value = value.copy_abs()
     return value
 
 
 def verify(source, target):
     columns = target.execute("""
-        SELECT table_name, column_name, data_type
+        SELECT table_name, column_name, data_type, numeric_scale
         FROM information_schema.columns WHERE table_schema = 'public'
         AND table_name <> '_prisma_migrations' ORDER BY table_name, ordinal_position
     """).fetchall()
     tables = {}
     for column in columns:
         tables.setdefault(column[0], []).append(column)
+    check_source_tables(source, tables)
     checked = {}
     for name, destination in tables.items():
         if not source.execute(
@@ -60,7 +66,7 @@ def verify(source, target):
         fields = [column for column in destination if column[1] in source_columns]
         sql_columns = ", ".join(ident(field[1]) for field in fields)
         original = Counter(
-            json.dumps(tuple(pg_value(value, field[2], name, field[1]) for value, field in zip(row, fields)),
+            json.dumps(tuple(pg_value(value, field[2], name, field[1], field[3]) for value, field in zip(row, fields)),
                        ensure_ascii=False, default=str)
             for row in source.execute(f"SELECT {sql_columns} FROM {table}")
         )
@@ -77,9 +83,20 @@ def verify(source, target):
     return checked
 
 
+def check_source_tables(source, destination):
+    source_tables = {
+        name for (name,) in source.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    } - {"sqlite_sequence", "_prisma_migrations"}
+    if not source_tables or not destination:
+        raise RuntimeError("The SQLite source and migrated PostgreSQL target must contain business tables")
+    if unknown := source_tables - destination.keys():
+        raise RuntimeError(f"Unmapped source tables: {sorted(unknown)}")
+    return source_tables
+
+
 def transfer(source, target):
     columns = target.execute("""
-        SELECT table_name, column_name, data_type, is_nullable, column_default
+        SELECT table_name, column_name, data_type, is_nullable, column_default, numeric_scale
         FROM information_schema.columns WHERE table_schema = 'public'
         AND table_name <> '_prisma_migrations' ORDER BY table_name, ordinal_position
     """).fetchall()
@@ -96,12 +113,7 @@ def transfer(source, target):
       WHERE p.contype='f' AND NOT p.condeferrable AND n.nspname='public';
     """).fetchall()
 
-    original_tables = {
-        name for (name,) in source.execute("SELECT name FROM sqlite_master WHERE type='table'")
-    } - {"sqlite_sequence", "_prisma_migrations"}
-    unknown = original_tables - tables.keys()
-    if unknown:
-        raise RuntimeError(f"Unmapped source tables: {sorted(unknown)}")
+    original_tables = check_source_tables(source, tables)
 
     counts = {}
     with target.transaction():
@@ -137,7 +149,7 @@ def transfer(source, target):
                 with cur.copy(f"COPY public.{table} ({sql_columns}) FROM STDIN") as copy:
                     for row in source.execute(f"SELECT {sql_columns} FROM {table}"):
                         copy.write_row(tuple(
-                            pg_value(value, field[2], name, field[1])
+                            pg_value(value, field[2], name, field[1], field[5])
                             for value, field in zip(row, fields)
                         ))
             actual = target.execute(f"SELECT count(*) FROM public.{table}").fetchone()[0]
@@ -170,6 +182,10 @@ if __name__ == "__main__":
         if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
             raise SystemExit("SQLite snapshot failed integrity check")
         with psycopg.connect(autocommit=True) as target:
+            if target.info.parameter_status("server_encoding") != "UTF8":
+                raise SystemExit("PostgreSQL target must use UTF8 database encoding")
+            if target.info.dbname != os.environ["PGDATABASE"]:
+                raise SystemExit("Connected database does not match PGDATABASE")
             imported = {} if args.verify_only else transfer(db, target)
             checked = verify(db, target)
             print(json.dumps({"imported": imported, "verified": checked}, ensure_ascii=False, sort_keys=True))

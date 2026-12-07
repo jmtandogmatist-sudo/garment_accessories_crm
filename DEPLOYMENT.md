@@ -6,17 +6,17 @@
 - 在独立发布目录执行 `npm ci`、`npx prisma generate`、`npm run db:migrate` 和 `npm run build`。生产库使用已提交的 Prisma 迁移。
 - 使用 `docker compose` 时，`migrate` 服务会在数据库健康后先执行 Prisma 迁移，成功后应用服务才启动。首次空库仍需单独执行管理员初始化。
 - 新建空库时，设置 `CRM_BOOTSTRAP_PHONE`、`CRM_BOOTSTRAP_NAME` 和 `CRM_BOOTSTRAP_PASSWORD` 后执行 `npm run db:bootstrap`，随后清除临时环境变量。已有账号的迁移库直接沿用账号。示例数据只在隔离测试库初始化。
-- 确认有适用的中文字体后验证实际导出。通过 systemd 管理业务服务，Next.js 绑定本地端口，Nginx 负责公网入口。
+- 将 `PDF_FONT_PATH` 和 `CONFIRM_FONT_PATH` 指向服务账号可读的中文字体文件，并分别验证对账 PDF 和确认单 PNG。通过 systemd 管理业务服务，Next.js 绑定本地端口，Nginx 负责公网入口。
 
 ## 从 SQLite 一次性迁移
 
 1. 用 SQLite 在线备份 API 生成一致性副本，执行 `PRAGMA quick_check`。切换时先暂停旧服务写入，再制作最终副本。
-2. 对空 PostgreSQL 库运行 `npm run db:migrate`。安装 Python 3 和 `psycopg[binary]`，设置 `PGHOST`、`PGPORT`、`PGUSER`、`PGPASSWORD`、`PGDATABASE` 指向该库，再执行 `python3 scripts/import-sqlite-postgres.py /path/snapshot.db`。脚本在事务中导入并检查行数、外键和自增序列，同时将旧实验执行主体转换为当前公司名称；完成后再用 `--verify-only` 逐表逐行复核。
+2. 显式创建 UTF8 空 PostgreSQL 库，例如 `createdb --template=template0 --encoding=UTF8 --locale=C NEW_DB`。对该库运行 `npm run db:migrate`。安装 Python 3 和 `psycopg[binary]`，设置 `PGHOST`、`PGPORT`、`PGUSER`、`PGPASSWORD`、`PGDATABASE` 指向该库，再执行 `python3 scripts/import-sqlite-postgres.py /path/snapshot.db`。脚本在事务中导入，检查行数、外键、自增序列，转换旧实验执行主体并按目标列精度核对金额；完成后再用 `--verify-only` 逐表逐行复核。
 3. 执行 `node_modules/.bin/tsx scripts/import-public-catalog.ts`，补齐三项独立发布的官网内容。核对客户、订单、实验、库存、报价及附件关联。保留旧数据库和上传目录。
 
 ## 回归、切换与回滚
 
-阿里云原有 SQLite 服务的一次性切换脚本为 `bash scripts/cutover-aliyun.sh`。仅在用备份演练和 PostgreSQL 全量回归通过后运行。脚本会暂停公网写操作、创建最终备份、迁移数据、切换服务并验证入口。
+阿里云原有 SQLite 服务的一次性切换脚本为 `CRM_CUTOVER_DATABASE=NEW_DB bash scripts/cutover-aliyun.sh`。它以当前线上 SQLite 为源，需在确认正式数据来源、通过备份恢复演练并完成业务验收后使用。脚本会暂停公网写操作、创建最终备份、迁移数据、切换服务并验证入口。
 
 - 使用独立 PostgreSQL 库设置 `TEST_DATABASE_URL`，数据库名须以 `_test` 结尾。执行 `npm run test:db`、`npm run test:server` 与 `npm run test:e2e`。单元测试使用 `npm run test:unit`。
 - 切换前记录旧版本目录、systemd 配置、Nginx 配置和备份位置。暂停公网写入，切换 systemd 工作目录与环境，验证健康接口、官网、登录与主要业务页面，再恢复公网写入。

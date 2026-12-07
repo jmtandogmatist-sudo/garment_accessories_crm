@@ -10,8 +10,10 @@ nginx=/etc/nginx/conf.d/garment-crm.conf
 overrides=/etc/systemd/system/garment-crm.service.d
 override=$overrides/70-postgresql-release.conf
 host=47.95.113.239
-export PGDATABASE=garment_crm
-export DATABASE_URL='postgresql://admin@localhost/garment_crm?host=/var/run/postgresql'
+: "${CRM_CUTOVER_DATABASE:?Set the approved empty UTF8 target database}"
+[[ $CRM_CUTOVER_DATABASE =~ ^[a-z_][a-z0-9_]*$ ]]
+export PGDATABASE=$CRM_CUTOVER_DATABASE PGHOST=/var/run/postgresql PGUSER=admin
+export DATABASE_URL="postgresql://admin@localhost/$PGDATABASE?host=$PGHOST"
 export UPLOAD_DIR=$uploads
 export PATH=/usr/bin:/bin
 
@@ -24,6 +26,10 @@ test ! -e "$override"
 test "$(systemctl show garment-crm -p WorkingDirectory --value)" = "$old"
 exec 9>"$HOME/garment-crm-releases/.cutover.lock"
 flock -n 9
+if [[ $(psql -X -Atqc 'SHOW server_encoding') != UTF8 ]]; then
+  printf '%s\n' 'The cutover target must use UTF8 encoding.' >&2
+  exit 1
+fi
 npm run db:migrate
 if [[ $(psql -X -Atqc 'SELECT count(*) FROM "User";') != 0 ]]; then
   printf '%s\n' 'Target already contains data. Use a fresh validated target before retrying.' >&2
