@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireCost } from "@/lib/auth";
 import { parseAnyQuote, type ParsedSeries } from "@/lib/quoteParser";
+import { normalizeSeriesProfile, STANDARD_CATEGORY_KEYS } from "@/lib/productTaxonomy";
 
 const s = (f: FormData, k: string) => {
   const v = String(f.get(k) ?? "").trim();
@@ -37,13 +38,34 @@ export async function createSeries(f: FormData) {
     const supplierId = n(f, "supplierId");
     const name = s(f, "name");
     if (!supplierId || !name) throw new Error("请选择供应商并填写系列名称");
+    const supplier = await db.supplier.findUniqueOrThrow({ where: { id: supplierId }, select: { name: true } });
     const modelRange = s(f, "modelRange");
     const pricingUnit = s(f, "pricingUnit") === "平方米" ? "平方米" : "米";
+    const category = s(f, "category") ?? "手工录入";
+    const notes = s(f, "notes");
+    const norm = normalizeSeriesProfile({ name, category, modelRange, pricingUnit, notes, supplierName: supplier.name });
+    const rawStdCat = s(f, "standardCategory");
+    const standardCategory = rawStdCat && STANDARD_CATEGORY_KEYS.includes(rawStdCat) ? rawStdCat : norm.standardCategory;
+    const displayName = s(f, "displayName") ?? norm.displayName;
+    const variantLabel = s(f, "variantLabel") ?? norm.variantLabel;
+    const tags = s(f, "tags") ?? norm.tags;
     const created = await db.productSeries.create({
       data: {
-        supplierId, name, modelRange, category: s(f, "category") ?? "手工录入", pricingUnit,
-        minWidth: n(f, "minWidth"), metersPerRoll: n(f, "metersPerRoll") ?? (pricingUnit === "米" ? 100 : null),
-        defaultMarkup: n(f, "defaultMarkup") ?? 1.25, notes: s(f, "notes"),
+        supplierId,
+        name,
+        displayName,
+        standardCategory,
+        modelRange,
+        modelCodes: norm.modelCodes || null,
+        familyKey: `${displayName}|${pricingUnit}`,
+        variantLabel,
+        tags,
+        category,
+        pricingUnit,
+        minWidth: n(f, "minWidth"),
+        metersPerRoll: n(f, "metersPerRoll") ?? (pricingUnit === "米" ? 100 : null),
+        defaultMarkup: n(f, "defaultMarkup") ?? 1.25,
+        notes,
       },
     });
     id = created.id;
@@ -56,15 +78,48 @@ export async function updateSeriesInfo(id: number, f: FormData) {
     await requireCost();
     const name = s(f, "name");
     if (!name) throw new Error("系列名称不能为空");
+    const existing = await db.productSeries.findUniqueOrThrow({ where: { id }, include: { supplier: { select: { name: true } } } });
+    const nextSupplierId = n(f, "supplierId") ?? existing.supplierId;
+    const supplier = nextSupplierId === existing.supplierId
+      ? existing.supplier
+      : await db.supplier.findUniqueOrThrow({ where: { id: nextSupplierId }, select: { name: true } });
+    const category = s(f, "category");
+    const modelRange = s(f, "modelRange");
+    const pricingUnit = s(f, "pricingUnit") === "平方米" ? "平方米" : "米";
+    const notes = s(f, "notes");
+    const norm = normalizeSeriesProfile({ name, category, modelRange, pricingUnit, notes, supplierName: supplier.name });
+    const rawStdCat = s(f, "standardCategory");
+    const standardCategory = rawStdCat && STANDARD_CATEGORY_KEYS.includes(rawStdCat)
+      ? rawStdCat
+      : existing.standardCategory ?? norm.standardCategory;
+    const hasDisplayField = f.has("displayName");
+    const displayName = hasDisplayField ? (s(f, "displayName") ?? norm.displayName) : (existing.displayName ?? norm.displayName);
+    const hasVariantField = f.has("variantLabel");
+    const variantLabel = hasVariantField ? s(f, "variantLabel") : existing.variantLabel;
+    const hasTagsField = f.has("tags");
+    const tags = hasTagsField ? s(f, "tags") : existing.tags;
     await db.productSeries.update({
       where: { id },
       data: {
-        name, category: s(f, "category"), modelRange: s(f, "modelRange"), supplierId: n(f, "supplierId") ?? undefined,
-        pricingUnit: s(f, "pricingUnit") === "平方米" ? "平方米" : "米",
-        defaultMarkup: n(f, "defaultMarkup") ?? 1.25, minWidth: n(f, "minWidth"), metersPerRoll: n(f, "metersPerRoll"), notes: s(f, "notes"),
+        name,
+        displayName,
+        standardCategory,
+        category,
+        modelRange,
+        modelCodes: norm.modelCodes || null,
+        familyKey: `${displayName}|${pricingUnit}`,
+        variantLabel,
+        tags,
+        supplierId: nextSupplierId,
+        pricingUnit,
+        defaultMarkup: n(f, "defaultMarkup") ?? 1.25,
+        minWidth: n(f, "minWidth"),
+        metersPerRoll: n(f, "metersPerRoll"),
+        notes,
       },
     });
   });
+  revalidatePath("/products");
 }
 
 export async function toggleSeries(id: number) {
@@ -220,16 +275,39 @@ export async function applyImport(jobId: number) {
   const u = await requireCost();
   const job = await db.importJob.findUniqueOrThrow({ where: { id: jobId } });
   if (job.appliedAt) redirect(`/products?msg=${encodeURIComponent("这份文件已经导入过了")}`);
+  const supplier = await db.supplier.findUniqueOrThrow({ where: { id: job.supplierId }, select: { name: true } });
   const { series, footer } = JSON.parse(job.payload) as { series: ParsedSeries[]; footer: string[] };
   let newSeries = 0, newPrices = 0, changed = 0;
   for (const ps of series) {
     const ex = await db.productSeries.findFirst({ where: { supplierId: job.supplierId, name: ps.name, modelRange: ps.modelRange }, include: { prices: true, fullWidths: true } });
+    const notesText = ps.notes.join("\n") || null;
+    const norm = normalizeSeriesProfile({
+      name: ps.name,
+      category: ps.category,
+      modelRange: ps.modelRange,
+      pricingUnit: ps.pricingUnit,
+      notes: notesText,
+      supplierName: supplier.name,
+    });
     if (!ex) {
       await db.productSeries.create({
         data: {
-          supplierId: job.supplierId, name: ps.name, category: ps.category, modelRange: ps.modelRange, pricingUnit: ps.pricingUnit,
-          minWidth: ps.minWidth, metersPerRoll: ps.metersPerRoll ?? (ps.pricingUnit === "米" ? 100 : null), notes: ps.notes.join("\n") || null,
-          prices: { create: ps.prices }, fullWidths: { create: ps.fullWidths },
+          supplierId: job.supplierId,
+          name: ps.name,
+          displayName: norm.displayName,
+          standardCategory: norm.standardCategory,
+          category: ps.category,
+          modelRange: ps.modelRange,
+          modelCodes: norm.modelCodes || null,
+          familyKey: norm.familyKey,
+          variantLabel: norm.variantLabel,
+          tags: norm.tags,
+          pricingUnit: ps.pricingUnit,
+          minWidth: ps.minWidth,
+          metersPerRoll: ps.metersPerRoll ?? (ps.pricingUnit === "米" ? 100 : null),
+          notes: notesText,
+          prices: { create: ps.prices },
+          fullWidths: { create: ps.fullWidths },
         },
       });
       newSeries++;
@@ -251,7 +329,20 @@ export async function applyImport(jobId: number) {
       else await db.fullWidthPrice.create({ data: { seriesId: ex.id, ...fw } });
     }
     const notes = [...new Set([...(ex.notes ? ex.notes.split("\n") : []), ...ps.notes])].join("\n");
-    await db.productSeries.update({ where: { id: ex.id }, data: { notes: notes || null, minWidth: ps.minWidth ?? ex.minWidth, metersPerRoll: ps.metersPerRoll ?? ex.metersPerRoll } });
+    await db.productSeries.update({
+      where: { id: ex.id },
+      data: {
+        notes: notes || null,
+        minWidth: ps.minWidth ?? ex.minWidth,
+        metersPerRoll: ps.metersPerRoll ?? ex.metersPerRoll,
+        displayName: ex.displayName ?? norm.displayName,
+        standardCategory: ex.standardCategory ?? norm.standardCategory,
+        modelCodes: norm.modelCodes || ex.modelCodes,
+        familyKey: ex.familyKey ?? norm.familyKey,
+        variantLabel: ex.variantLabel ?? norm.variantLabel,
+        tags: ex.tags ?? norm.tags,
+      },
+    });
   }
   if (footer.length) {
     const rebate = footer.filter((l) => l.includes("折") || l.includes("返点")).join("\n");

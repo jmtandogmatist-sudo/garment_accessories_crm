@@ -12,11 +12,69 @@ export async function runMaster() {
   const I = await ids();
 
   moduleStart("M04 产品与价格");
-  await check("产品列表：按供应商分组；能按型号写法搜索", async () => {
+  await check("产品列表：统一行业大类分组 + 区间型号检索（MC-305）+ 大小写不敏感", async () => {
     const p = await boss.get("/products");
     expect(p.text.includes("7 个系列"), p.text.slice(0, 60));
+    expect(p.text.includes("三层网布胶带") && p.text.includes("热熔双面胶·单面胶"), "缺少统一行业标准大类");
+    expect(p.text.includes("¥0.26 ~ ¥0.42"), "老板视图应直接展示表价区间");
     const q = await boss.get("/products?q=MC-301");
     expect(q.text.includes("三层网布热封胶带") && q.text.includes("1 个系列"), "搜索 MC-301 没找到");
+    const qMid = await boss.get("/products?q=MC-305");
+    expect(qMid.text.includes("三层网布热封胶带") && qMid.text.includes("1 个系列"), "搜索区间中间型号 MC-305 没找到");
+    const qLower = await boss.get("/products?q=mc-305");
+    expect(qLower.text.includes("三层网布热封胶带") && qLower.text.includes("1 个系列"), "小写搜索 mc-305 没找到");
+    const cmdk = await boss.json<{ items: { kind: string; title: string }[] }>("/api/search?q=mc-305");
+    expect(cmdk.status === 200 && cmdk.data.items.some((x) => x.kind === "产品系列" && x.title.includes("三层网布热封胶带")), "全局 Cmd+K 搜索 mc-305 未命中产品系列");
+    return "MC-301 / MC-305 / mc-305 及全局 Cmd+K 均精确命中";
+  });
+  await check("快速查价 API：精确查表 / 非标整幅推算 / 最小宽度 / 客户专属系数 + 业务员权限隔离", async () => {
+    const exact = await boss.json<{ quote: { source: string; listPrice?: number; markup?: number; suggestedPrice: number; totalAmount: number; grossProfit?: number } }>(
+      `/api/products/quote?seriesId=${I.s301}&thickness=0.25&width=12&taxIncluded=1&qty=1000&unit=米`,
+    );
+    expect(
+      exact.status === 200 &&
+        exact.data.quote.source === "价格表" &&
+        exact.data.quote.listPrice === 0.32 &&
+        exact.data.quote.markup === 1.25 &&
+        exact.data.quote.suggestedPrice === 0.4 &&
+        exact.data.quote.totalAmount === 400 &&
+        exact.data.quote.grossProfit === 80,
+      `精确查价结果异常：${JSON.stringify(exact.data.quote)}`,
+    );
+
+    const nonStd = await boss.json<{ quote: { source: string; listPrice?: number } }>(
+      `/api/products/quote?seriesId=${I.s301}&thickness=0.25&width=21&taxIncluded=0&qty=100&unit=米`,
+    );
+    expect(nonStd.status === 200 && nonStd.data.quote.source === "整幅价推算" && nonStd.data.quote.listPrice === 0.525, `非标宽度推算异常：${JSON.stringify(nonStd.data.quote)}`);
+
+    const yy42 = await db.productSeries.findFirstOrThrow({ where: { name: { contains: "42/43" } } });
+    const minW = await boss.json<{ quote: { source: string; listPrice?: number } }>(
+      `/api/products/quote?seriesId=${yy42.id}&thickness=0.32&width=10&taxIncluded=1`,
+    );
+    expect(minW.status === 200 && minW.data.quote.source === "最小宽度计价" && minW.data.quote.listPrice === 0.42, `最小宽度计价异常：${JSON.stringify(minW.data.quote)}`);
+
+    const cust = await boss.json<{ quote: { markup?: number; markupSource?: string; suggestedPrice: number } }>(
+      `/api/products/quote?seriesId=${I.s481}&customerId=${I.hy}&thickness=0.15&width=18&taxIncluded=1`,
+    );
+    expect(cust.status === 200 && cust.data.quote.markup === 1.3 && cust.data.quote.markupSource === "客户专属", `客户专属系数未生效：${JSON.stringify(cust.data.quote)}`);
+
+    // 业务员查价：仅返回参考售价，绝不泄露表价、系数、毛利与整幅成本价
+    const salesQuote = await li.json<{ quote: Record<string, unknown>; matrixRows: Record<string, unknown>[] }>(
+      `/api/products/quote?seriesId=${I.s301}&thickness=0.25&width=21&taxIncluded=0&qty=1000&unit=米`,
+    );
+    expect(
+      salesQuote.status === 200 &&
+        Number(salesQuote.data.quote.suggestedPrice) > 0 &&
+        !("listPrice" in salesQuote.data.quote) &&
+        !("markup" in salesQuote.data.quote) &&
+        !("grossProfit" in salesQuote.data.quote) &&
+        !String(salesQuote.data.quote.note ?? "").includes("25 元/㎡") &&
+        salesQuote.data.matrixRows.every((r) => !("listPrice" in r)),
+      `业务员查价接口泄露成本字段：${JSON.stringify(salesQuote.data.quote)}`,
+    );
+    const salesList = await li.get("/products");
+    expect(salesList.text.includes("参考售价") && !salesList.text.includes("默认加价系数") && salesList.text.includes("¥0.325 ~ ¥0.525"), "业务员列表应展示参考售价而非原表价");
+    return "精确/非标/最小宽度/客户专属系数全通，业务员零成本泄露";
   });
   await check("改价：保存后生效，并留下调价记录（谁、何时、从多少到多少）", async () => {
     const e = await db.priceEntry.findFirstOrThrow({ where: { seriesId: I.s208, thickness: 0.1, width: 20 } });

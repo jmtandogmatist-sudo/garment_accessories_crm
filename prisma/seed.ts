@@ -9,6 +9,7 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { parseMcWorkbook, parseYayinWorkbook, ParsedSeries } from "../src/lib/quoteParser";
+import { normalizeSeriesProfile } from "../src/lib/productTaxonomy";
 import { lookupListPrice, amountOf, toMeters, round, SeriesPriceInfo } from "../src/lib/pricing";
 import { addDays, dayKey, parseDay } from "../src/lib/dates";
 import { pad } from "../src/lib/codes";
@@ -50,18 +51,33 @@ const TEST_ITEMS: [string, string, string, string][] = [
 
 // 型号不入库（录单时自填），只在生成示例订单时用来找价格
 const codeToSeries = new Map<string, number>();
-async function importSeries(supplierId: number, list: ParsedSeries[]) {
+async function importSeries(supplierId: number, supplierName: string, list: ParsedSeries[]) {
   for (const s of list) {
+    const notesText = s.notes.join("\n") || null;
+    const norm = normalizeSeriesProfile({
+      name: s.name,
+      category: s.category,
+      modelRange: s.modelRange,
+      pricingUnit: s.pricingUnit,
+      notes: notesText,
+      supplierName,
+    });
     const created = await db.productSeries.create({
       data: {
         supplierId,
         name: s.name,
+        displayName: norm.displayName,
+        standardCategory: norm.standardCategory,
         category: s.category,
         modelRange: s.modelRange,
+        modelCodes: norm.modelCodes || null,
+        familyKey: norm.familyKey,
+        variantLabel: norm.variantLabel,
+        tags: norm.tags,
         pricingUnit: s.pricingUnit,
         minWidth: s.minWidth,
         metersPerRoll: s.metersPerRoll ?? (s.pricingUnit === "米" ? 100 : null),
-        notes: s.notes.join("\n") || null,
+        notes: notesText,
         prices: { create: s.prices },
         fullWidths: { create: s.fullWidths },
       },
@@ -112,8 +128,8 @@ async function main() {
     },
   });
   const mcSup = await db.supplier.create({ data: { name: "MC 系列供应商（名称待补充）", settlement: "月结", note: "来自《022报价单(25.10.26起)》" } });
-  await importSeries(yayin.id, yy.series);
-  await importSeries(mcSup.id, parseMcWorkbook(mcQuoteFixture()));
+  await importSeries(yayin.id, yayin.name, yy.series);
+  await importSeries(mcSup.id, mcSup.name, parseMcWorkbook(mcQuoteFixture()));
 
   // ---- 测试项目库 ----
   for (const [i, [category, name, standard, unit]] of TEST_ITEMS.entries()) {

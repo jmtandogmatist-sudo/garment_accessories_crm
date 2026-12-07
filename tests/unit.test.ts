@@ -6,6 +6,14 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { lookupListPrice, amountOf, toMeters, round, type SeriesPriceInfo } from "../src/lib/pricing";
 import { expandModelCodes, pad } from "../src/lib/codes";
+import {
+  extractRuleHighlights,
+  formatModelRange,
+  groupSeriesIntoFamilies,
+  inferStandardCategory,
+  normalizeSeriesProfile,
+  summarizeSeriesPrices,
+} from "../src/lib/productTaxonomy";
 import { dayKey, parseDay, dayDiff, addDays } from "../src/lib/dates";
 import { risk, unmadeHours, shippedByItem, stuckAt, isOpen } from "../src/lib/orders";
 import { parseMcWorkbook, parseYayinWorkbook, parseAnyQuote, type ParsedSeries } from "../src/lib/quoteParser";
@@ -108,14 +116,88 @@ describe("价格计算", () => {
   });
 });
 
-describe("型号写法展开（导入报价单时用）", () => {
-  test("范围 / 斜杠 / 后缀", () => {
+describe("型号写法展开（导入报价单与检索用）", () => {
+  test("范围 / 斜杠 / 空格 / 全角逗号 / 后缀", () => {
     assert.equal(expandModelCodes("MC-301至MC-319").length, 19);
+    assert.ok(expandModelCodes("MC-301至MC-319").includes("MC-305"));
     assert.deepEqual(expandModelCodes("MC-445/454B/455"), ["MC-445", "MC-454B", "MC-455"]);
+    assert.deepEqual(expandModelCodes("MC-363.//363C/364"), ["MC-363", "MC-363C", "MC-364"]);
+    assert.deepEqual(expandModelCodes("Y-208 Y-21 Y-209"), ["Y-208", "Y-21", "Y-209"]);
+    assert.deepEqual(expandModelCodes("Y-351A，352A，354A"), ["Y-351A", "Y-352A", "Y-354A"]);
     assert.equal(expandModelCodes("MC-230H至MC-249H").length, 20);
     assert.equal(expandModelCodes("MC-230H至MC-249H")[0], "MC-230H");
     assert.deepEqual(expandModelCodes("Y-483/484"), ["Y-483", "Y-484"]);
+    assert.deepEqual(expandModelCodes("7D尼龙Y-821/Y-825"), ["Y-821", "Y-825"]);
     assert.equal(pad(3), "03");
+  });
+});
+
+describe("产品分类规范与同族收敛（P0/P1）", () => {
+  test("跨供应商统一行业大类识别准确", () => {
+    assert.equal(inferStandardCategory({ name: "三层带42/43系列 （可特）", category: "雅寅报价单", pricingUnit: "米" }), "三层网布胶带");
+    assert.equal(inferStandardCategory({ name: "Y-46黑白灰 弹力布胶带", category: "雅寅报价单", pricingUnit: "米" }), "单面布·弹力布胶带");
+    assert.equal(inferStandardCategory({ name: "柠檬酸半PU胶条 Y-208（透明）", category: "雅寅报价单", pricingUnit: "米" }), "半PU·PVC·EVA胶带");
+    assert.equal(inferStandardCategory({ name: "(黄   色)复合PU热封胶带", category: "复合PU胶带", pricingUnit: "米" }), "纯PU·复合PU胶带");
+    assert.equal(inferStandardCategory({ name: "热熔双面胶", category: "热熔单面胶，双面胶", pricingUnit: "平方米" }), "热熔双面胶·单面胶");
+    assert.equal(inferStandardCategory({ name: "彩色PU装饰胶带/PU装饰胶带", category: "PU装饰胶带", pricingUnit: "米" }), "装饰膜·特种带");
+    assert.equal(inferStandardCategory({ name: "高弹加强带", category: "高弹加强带", pricingUnit: "米" }), "加强带");
+  });
+
+  test("清洗混乱系列名、提取特性标签并构建可搜型号索引", () => {
+    const yy46 = normalizeSeriesProfile({ name: "Y-46黑白灰 弹力布胶带", modelRange: "Y-46", pricingUnit: "米", supplierName: "江门市雅寅新材料有限公司" });
+    assert.equal(yy46.displayName, "弹力布胶带");
+    assert.equal(yy46.standardCategory, "单面布·弹力布胶带");
+    assert.ok(yy46.tags?.includes("黑/白/灰"));
+
+    const yy406 = normalizeSeriesProfile({ name: "406/407/408军工专用", modelRange: "406/407/408军工专用", pricingUnit: "米", supplierName: "江门市雅寅新材料有限公司" });
+    assert.equal(yy406.displayName, "三层带（军工专用）");
+    assert.ok(yy406.modelCodes.includes("Y-406") && yy406.modelCodes.includes("407"));
+    assert.equal(formatModelRange("406/407/408军工专用", "406/407/408军工专用", "江门市雅寅新材料有限公司"), "Y-406 / 407 / 408");
+
+    const mcYellow = normalizeSeriesProfile({ name: "(黄   色)复合PU热封胶带", modelRange: "MC-008C6", pricingUnit: "米", supplierName: "天津铭程" });
+    assert.equal(mcYellow.displayName, "复合PU热封胶带");
+    assert.equal(mcYellow.variantLabel, "黄色");
+    assert.equal(mcYellow.familyKey, "复合PU热封胶带|米");
+  });
+
+  test("同族颜色变体收敛为 1 个主系列 + 可展开子款", () => {
+    const fams = groupSeriesIntoFamilies([
+      { id: 27, supplierId: 2, familyKey: "复合PU热封胶带|米", variantLabel: "白色", priceCount: 2, cleanModelRange: "MC-008B" },
+      { id: 26, supplierId: 2, familyKey: "复合PU热封胶带|米", variantLabel: null, priceCount: 36, cleanModelRange: "MC-008" },
+      { id: 34, supplierId: 2, familyKey: "复合PU热封胶带|米", variantLabel: "黄色", priceCount: 1, cleanModelRange: "MC-008C6" },
+    ]);
+    assert.equal(fams.length, 1);
+    assert.equal(fams[0].primary.id, 26);
+    assert.equal(fams[0].variants.length, 2);
+  });
+
+  test("规格与价格区间汇总（支持表价与非成本角色参考售价）+ 异常规则提取", () => {
+    const prices = [
+      { thickness: 0.25, width: 10, priceTax: 0.26, priceNoTax: 0.245 },
+      { thickness: 0.3, width: 15, priceTax: 0.42, priceNoTax: 0.39 },
+    ];
+    const costSum = summarizeSeriesPrices(prices, "米", 1);
+    assert.deepEqual([costSum.minPrice, costSum.maxPrice], [0.26, 0.42]);
+    assert.equal(costSum.thicknessSummary, "0.25–0.3mm");
+    assert.equal(costSum.widthSummary, "宽 10–15mm");
+
+    const salesSum = summarizeSeriesPrices(prices, "米", 1.25);
+    assert.deepEqual([salesSum.minPrice, salesSum.maxPrice], [0.325, 0.525]);
+
+    const rules = extractRuleHighlights({
+      pricingUnit: "米",
+      minWidth: 15,
+      metersPerRoll: 100,
+      fullWidthCount: 1,
+      notes: "起订量5000米\n如需印花厂开版加2000元\n防泼水胶上调0.1元/米",
+    });
+    const labels = rules.map((r) => r.label);
+    assert.ok(labels.includes("起算 ≥15mm"));
+    assert.ok(labels.includes("支持整幅推算"));
+    assert.ok(labels.some((l) => l.includes("5000米")));
+    assert.ok(labels.includes("需开版费"));
+    assert.ok(labels.includes("工艺加价规则"));
+    assert.ok(!labels.some((l) => l.includes("100米/盘")));
   });
 });
 

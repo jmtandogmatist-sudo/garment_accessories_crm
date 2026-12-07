@@ -10,6 +10,7 @@ import {
 } from "@/actions/products";
 import ConfirmButton from "@/components/ConfirmButton";
 import { parseId } from "@/lib/params";
+import { STANDARD_CATEGORIES, categoryMeta, formatModelRange, normalizeSeriesProfile } from "@/lib/productTaxonomy";
 
 export default async function SeriesPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ err?: string; msg?: string }> }) {
   const u = await requireUser();
@@ -35,14 +36,35 @@ export default async function SeriesPage({ params, searchParams }: { params: Pro
   const pairs = s.prices.filter((p) => p.priceNoTax);
   const ratio = pairs.length ? pairs.reduce((a, p) => a + Number(p.priceTax) / Number(p.priceNoTax), 0) / pairs.length : 1.06;
   const defaultRate = Math.round((ratio - 1) * 1000) / 10;
+  const fallback = normalizeSeriesProfile({ name: s.name, category: s.category, modelRange: s.modelRange, pricingUnit: s.pricingUnit, notes: s.notes, supplierName: s.supplier.name });
+  const displayName = s.displayName ?? fallback.displayName;
+  const standardCategory = s.standardCategory ?? fallback.standardCategory;
+  const cleanRange = formatModelRange(s.modelRange, s.name, s.supplier.name);
+  const tagList = (s.tags ?? fallback.tags ?? "").split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+  const catStyle = categoryMeta(standardCategory);
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <div className="sub"><Link href="/products" className="link">产品价格</Link> / {s.supplier.name}</div>
-          <h1 className="text-xl font-semibold">{s.name}{!s.active && <span className="badge b-gray ml-2 align-middle">已停用</span>}</h1>
-          <div className="sub">分类：{s.category ?? "—"} · 型号：{s.modelRange ?? "—"} · 计价：元/{s.pricingUnit} · 已用于 {used} 条订单明细</div>
+          <div className="sub"><Link href="/products" className="link">产品价格</Link> / {standardCategory} / {s.supplier.name}</div>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-semibold text-[#12304A]">{displayName}</h1>
+            {s.variantLabel && <span className="badge b-blue">{s.variantLabel}</span>}
+            <span className={`badge ${catStyle.tone}`}>{standardCategory}</span>
+            {!s.active && <span className="badge b-gray">已停用</span>}
+          </div>
+          <div className="sub mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span>型号：<code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-800">{cleanRange}</code></span>
+            <span>· 计价：元/{s.pricingUnit}</span>
+            <span>· 已用于 {used} 条订单明细</span>
+            {displayName !== s.name && <span className="text-slate-400">· 原始报价名：{s.name}</span>}
+          </div>
+          {tagList.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {tagList.map((tg) => <span key={tg} className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600">{tg}</span>)}
+            </div>
+          )}
         </div>
         {u.canSeeCost && (
           <div className="flex gap-2">
@@ -57,10 +79,18 @@ export default async function SeriesPage({ params, searchParams }: { params: Pro
       {u.canSeeCost ? (
         <form action={updateSeriesInfo.bind(null, s.id)} className="card grid gap-2 md:grid-cols-4">
           <h3 className="card-title md:col-span-4">系列设置</h3>
-          <div className="md:col-span-2"><label className="label">系列名称</label><input name="name" className="input" defaultValue={s.name} /></div>
+          <div className="md:col-span-2"><label className="label">规范展示名称（列表页显示；同供应商同名自动归组）</label><input name="displayName" className="input" defaultValue={displayName} /></div>
+          <div><label className="label">标准产品大类</label>
+            <select name="standardCategory" className="input" defaultValue={standardCategory}>
+              {STANDARD_CATEGORIES.map((c) => <option key={c.key} value={c.key}>{c.key}</option>)}
+            </select>
+          </div>
+          <div><label className="label">颜色 / 子款变体标签</label><input name="variantLabel" className="input" defaultValue={s.variantLabel ?? ""} placeholder="如：白色、黑色、MC-208H" /></div>
+          <div className="md:col-span-2"><label className="label">报价单原始名称（保留以便供应商新报价单自动匹配）</label><input name="name" className="input" defaultValue={s.name} /></div>
           <div><label className="label">供应商</label><select name="supplierId" className="input" defaultValue={s.supplierId}>{suppliers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
-          <div><label className="label">分类</label><input name="category" className="input" defaultValue={s.category ?? ""} /></div>
-          <div className="md:col-span-2"><label className="label">报价单上的型号写法（仅作说明；型号录单时自填）</label><input name="modelRange" className="input" defaultValue={s.modelRange ?? ""} /></div>
+          <div><label className="label">原始来源分类</label><input name="category" className="input" defaultValue={s.category ?? ""} /></div>
+          <div className="md:col-span-2"><label className="label">报价单上的型号写法（自动展开支持型号搜索，如 MC-301至MC-319）</label><input name="modelRange" className="input" defaultValue={s.modelRange ?? ""} /></div>
+          <div className="md:col-span-2"><label className="label">工艺 / 表面特性标签（逗号分隔）</label><input name="tags" className="input" defaultValue={s.tags ?? fallback.tags ?? ""} placeholder="如：高水压,7D尼龙,磨砂" /></div>
           <div><label className="label">计价单位</label><select name="pricingUnit" className="input" defaultValue={s.pricingUnit}><option value="米">元/米</option><option value="平方米">元/平方米</option></select></div>
           <div><label className="label">默认加价系数</label><input name="defaultMarkup" type="number" step="0.01" className="input" defaultValue={s.defaultMarkup} /></div>
           <div><label className="label">最小计价宽度 mm</label><input name="minWidth" type="number" step="0.5" className="input" defaultValue={s.minWidth ?? ""} /></div>

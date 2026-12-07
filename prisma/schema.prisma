@@ -97,22 +97,31 @@ model Supplier {
 // ========== 产品与价格 ==========
 
 model ProductSeries {
-  id            Int      @id @default(autoincrement())
-  supplierId    Int
-  supplier      Supplier @relation(fields: [supplierId], references: [id])
-  name          String
-  category      String? // 来源工作表 / 大类
-  modelRange    String? // 报价单上的型号写法，如 MC-301至MC-319
-  pricingUnit   String   @default("米") // 米 / 平方米
-  minWidth      Float? // 最小计价宽度 mm
-  metersPerRoll Float? // 每盘米数
-  defaultMarkup Float    @default(1.25)
-  notes         String?
-  active        Boolean  @default(true) // 停用后录单时不再出现
+  id               Int      @id @default(autoincrement())
+  supplierId       Int
+  supplier         Supplier @relation(fields: [supplierId], references: [id])
+  name             String
+  displayName      String? // 规范化主系列名（剥离冗余型号/颜色前缀，便于展示与选型）
+  standardCategory String? // 跨供应商统一行业大类
+  category         String? // 来源工作表 / 原始分类
+  modelRange       String? // 报价单上的型号写法，如 MC-301至MC-319
+  modelCodes       String? // 展开后的大写可检索型号索引（空格分隔）
+  familyKey        String? // 同族收敛键（主系列与颜色/变体共享，用于折叠展示）
+  variantLabel     String? // 颜色 / 子款变体标签（如 白色、黑色、MC-208H）
+  tags             String? // 工艺 / 表面 / 用途特性标签（逗号分隔）
+  pricingUnit      String   @default("米") // 米 / 平方米
+  minWidth         Float? // 最小计价宽度 mm
+  metersPerRoll    Float? // 每盘米数
+  defaultMarkup    Float    @default(1.25)
+  notes            String?
+  active           Boolean  @default(true) // 停用后录单时不再出现
 
   prices     PriceEntry[]
   fullWidths FullWidthPrice[]
   markups    CustomerMarkup[]
+
+  @@index([standardCategory])
+  @@index([familyKey])
 }
 
 model PriceEntry {

@@ -1,70 +1,190 @@
-import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
+import ProductsCatalog, { type CatalogSeriesItem } from "@/components/ProductsCatalog";
+import {
+  extractRuleHighlights,
+  formatModelRange,
+  normalizeSeriesProfile,
+  summarizeSeriesPrices,
+} from "@/lib/productTaxonomy";
 
-export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ q?: string; msg?: string; all?: string }> }) {
+export default async function ProductsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    q?: string;
+    msg?: string;
+    all?: string;
+    cat?: string;
+    supplier?: string;
+    unit?: string;
+    view?: string;
+  }>;
+}) {
   const u = await requireUser();
-  const { q: rawQ, msg, all } = await searchParams;
-  const q = rawQ?.trim();
-  const showAll = all === "1";
-  const series = await db.productSeries.findMany({
-    where: {
-      ...(showAll ? {} : { active: true }),
-      ...(q ? { OR: [{ name: { contains: q } }, { modelRange: { contains: q } }, { category: { contains: q } }] } : {}),
-    },
-    include: { supplier: true, _count: { select: { prices: true } } },
-    orderBy: [{ supplierId: "asc" }, { id: "asc" }],
+  const sp = await searchParams;
+  const q = sp.q?.trim() ?? "";
+  const showAll = sp.all === "1";
+  const initialView: "category" | "supplier" = sp.view === "supplier" ? "supplier" : "category";
+
+  // 如果搜索词命中了内部规格编码或客户/供应商别名，把对应的 seriesId 一并纳入搜索结果
+  const matchedSpecSeriesIds = q
+    ? (
+        await db.productSpec.findMany({
+          where: {
+            seriesId: { not: null },
+            OR: [
+              { code: { contains: q.normalize("NFKC"), mode: "insensitive" } },
+              { modelCode: { contains: q.normalize("NFKC"), mode: "insensitive" } },
+              { aliases: { some: { alias: { contains: q.normalize("NFKC"), mode: "insensitive" } } } },
+            ],
+          },
+          select: { seriesId: true },
+        })
+      )
+        .map((x) => x.seriesId)
+        .filter((x): x is number => x != null)
+    : [];
+
+  const ci = q ? { contains: q.normalize("NFKC"), mode: "insensitive" as const } : undefined;
+
+  const [series, inactiveCount, suppliers, customers, specs] = await Promise.all([
+    db.productSeries.findMany({
+      where: {
+        ...(showAll ? {} : { active: true }),
+        ...(ci
+          ? {
+              OR: [
+                { name: ci },
+                { displayName: ci },
+                { modelRange: ci },
+                { modelCodes: ci },
+                { standardCategory: ci },
+                { category: ci },
+                { variantLabel: ci },
+                { tags: ci },
+                { notes: ci },
+                { supplier: { name: ci } },
+                ...(matchedSpecSeriesIds.length ? [{ id: { in: matchedSpecSeriesIds } }] : []),
+              ],
+            }
+          : {}),
+      },
+      include: {
+        supplier: { select: { id: true, name: true } },
+        prices: {
+          select: { thickness: true, width: true, widthLabel: true, priceTax: true, priceNoTax: true },
+          orderBy: [{ thickness: "asc" }, { width: "asc" }],
+        },
+        _count: { select: { fullWidths: true } },
+      },
+      orderBy: [{ supplierId: "asc" }, { id: "asc" }],
+    }),
+    db.productSeries.count({ where: { active: false } }),
+    db.supplier.findMany({
+      orderBy: { id: "asc" },
+      include: { _count: { select: { series: true } } },
+    }),
+    db.customer.findMany({
+      orderBy: { name: "asc" },
+      select: { id: true, name: true, settlement: true, taxIncluded: true },
+    }),
+    db.productSpec.findMany({
+      where: { active: true },
+      select: {
+        seriesId: true,
+        code: true,
+        modelCode: true,
+        aliases: { select: { alias: true } },
+      },
+    }),
+  ]);
+
+  const aliasesBySeries = new Map<number, string[]>();
+  for (const spec of specs) {
+    if (!spec.seriesId) continue;
+    const arr = aliasesBySeries.get(spec.seriesId) ?? [];
+    arr.push(spec.code, spec.modelCode, ...spec.aliases.map((a) => a.alias));
+    aliasesBySeries.set(spec.seriesId, arr);
+  }
+
+  // 构建前端渲染对象：非成本角色仅获得“已乘默认系数”的参考售价区间，绝不下发原表价和系数
+  const items: CatalogSeriesItem[] = series.map((s) => {
+    const fallback = normalizeSeriesProfile({
+      name: s.name,
+      category: s.category,
+      modelRange: s.modelRange,
+      pricingUnit: s.pricingUnit,
+      notes: s.notes,
+      supplierName: s.supplier.name,
+    });
+    const displayName = s.displayName ?? fallback.displayName;
+    const standardCategory = s.standardCategory ?? fallback.standardCategory;
+    const modelCodes = s.modelCodes ?? fallback.modelCodes;
+    const familyKey = s.familyKey ?? `${displayName}|${s.pricingUnit}`;
+    const variantLabel = s.variantLabel ?? fallback.variantLabel;
+    const rawTags = s.tags ?? fallback.tags ?? "";
+    const tags = rawTags
+      .split(/[,，]/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+    const priceRows = s.prices.map((p) => ({
+      thickness: p.thickness,
+      width: p.width,
+      widthLabel: p.widthLabel,
+      priceTax: Number(p.priceTax),
+      priceNoTax: p.priceNoTax == null ? null : Number(p.priceNoTax),
+    }));
+
+    return {
+      id: s.id,
+      supplierId: s.supplierId,
+      supplierName: s.supplier.name,
+      name: s.name,
+      displayName,
+      standardCategory,
+      rawCategory: s.category,
+      modelRange: s.modelRange,
+      cleanModelRange: formatModelRange(s.modelRange, s.name, s.supplier.name),
+      modelCodes,
+      familyKey,
+      variantLabel,
+      tags,
+      pricingUnit: s.pricingUnit,
+      minWidth: s.minWidth,
+      metersPerRoll: s.metersPerRoll,
+      defaultMarkup: u.canSeeCost ? s.defaultMarkup : null,
+      active: s.active,
+      notes: s.notes,
+      priceCount: priceRows.length,
+      priceSummary: summarizeSeriesPrices(priceRows, s.pricingUnit, u.canSeeCost ? 1 : s.defaultMarkup),
+      ruleBadges: extractRuleHighlights({
+        pricingUnit: s.pricingUnit,
+        minWidth: s.minWidth,
+        metersPerRoll: s.metersPerRoll,
+        notes: s.notes,
+        fullWidthCount: s._count.fullWidths,
+      }),
+      aliasKeywords: (aliasesBySeries.get(s.id) ?? []).join(" "),
+    };
   });
-  const inactive = await db.productSeries.count({ where: { active: false } });
-  const suppliers = await db.supplier.findMany({ orderBy: { id: "asc" }, include: { _count: { select: { series: true } } } });
-  const groups = new Map<string, typeof series>();
-  for (const s of series) groups.set(s.supplier.name, [...(groups.get(s.supplier.name) ?? []), s]);
-  const empty = suppliers.filter((s) => !s._count.series);
+
   return (
-    <div>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold">产品价格</h1>
-          <p className="sub">{series.length} 个系列{inactive && !showAll ? `（另有 ${inactive} 个已停用）` : ""}。价格随时可改，改价不影响已下的订单，并保留调价记录。</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Link href="/products/specs" className="btn">规格与别名</Link>
-          <form className="flex gap-2"><input name="q" defaultValue={q} className="input w-56" placeholder="型号 / 系列名，如 MC-305" /><button className="btn">搜索</button></form>
-          {inactive > 0 && <Link href={showAll ? "/products" : "/products?all=1"} className="btn">{showAll ? "隐藏已停用" : "显示已停用"}</Link>}
-          {u.canSeeCost && <>
-            <a href="/api/products/template" className="btn">下载导入模板</a>
-            <Link href="/products/import" className="btn">导入报价单</Link>
-            <Link href="/products/new" className="btn btn-primary">+ 新增系列</Link>
-          </>}
-        </div>
-      </div>
-      {msg && <div className="warn mb-4">✓ {msg}</div>}
-      {u.canSeeCost && empty.length > 0 && (
-        <div className="warn mb-4">以下供应商还没有产品：{empty.map((s, i) => <span key={s.id}>{i > 0 && "、"}{s.name}（<Link href={`/products/new?supplier=${s.id}`} className="link">手工新增</Link> / <Link href={`/products/import?supplier=${s.id}`} className="link">导入报价单</Link>）</span>)}</div>
-      )}
-      {[...groups].map(([sup, list]) => (
-        <div key={sup} className="card mb-4 overflow-x-auto">
-          <h3 className="card-title">{sup}</h3>
-          <table className="tbl">
-            <thead><tr><th>系列</th><th>分类</th><th>报价单上的型号写法</th><th>计价</th><th>规格价格</th><th>最小计价宽度</th><th>每盘</th>{u.canSeeCost && <th>默认系数</th>}</tr></thead>
-            <tbody>
-              {list.map((s) => (
-                <tr key={s.id} className={s.active ? "" : "text-gray-400"}>
-                  <td><Link href={`/products/${s.id}`} className="link">{s.name}</Link>{!s.active && <span className="badge b-gray ml-1">已停用</span>}</td>
-                  <td className="sub">{s.category}</td>
-                  <td>{s.modelRange ?? "—"}</td>
-                  <td>元/{s.pricingUnit}</td>
-                  <td>{s._count.prices ? `${s._count.prices} 条` : <span className="text-amber-700">还没有价格</span>}</td>
-                  <td>{s.minWidth ? `${s.minWidth}mm` : "—"}</td>
-                  <td>{s.metersPerRoll ? `${s.metersPerRoll} 米` : "—"}</td>
-                  {u.canSeeCost && <td>{s.defaultMarkup}</td>}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ))}
-      {!series.length && <div className="card text-center text-gray-400">没有找到</div>}
-    </div>
+    <ProductsCatalog
+      items={items}
+      suppliers={suppliers.map((s) => ({ id: s.id, name: s.name, seriesCount: s._count.series }))}
+      customers={customers}
+      specCount={specs.length}
+      inactiveCount={inactiveCount}
+      showAll={showAll}
+      initialQuery={q}
+      initialCategory={sp.cat?.trim() ?? ""}
+      initialSupplierId={sp.supplier?.trim() ?? ""}
+      initialUnit={sp.unit?.trim() ?? ""}
+      initialView={initialView}
+      canSeeCost={u.canSeeCost}
+      msg={sp.msg}
+    />
   );
 }

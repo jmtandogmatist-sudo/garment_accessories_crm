@@ -17,7 +17,18 @@ export default async function Specs({ searchParams }: { searchParams: Promise<{ 
   const rows = specs.filter(s => !key || s.code.includes(key) || s.modelCode.includes(key) || s.aliases.some(a => a.key.includes(key)));
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h1 className="text-xl font-semibold">规格与往来别名</h1><Link href="/products" className="btn btn-sm">返回产品价格</Link>
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight text-[#12304A]">产品与价格</h1>
+        <p className="sub">管理内部规格编码、客户 / 供应商往来别名及替代规则。</p>
+      </div>
+    </div>
+    <div className="flex items-center gap-1 border-b border-slate-200">
+      <Link href="/products" className="border-b-2 border-transparent px-3.5 py-2 text-[13.5px] font-medium text-slate-500 transition-colors hover:text-slate-800">
+        产品价格目录
+      </Link>
+      <Link href="/products/specs" className="border-b-2 border-[#00A6A6] px-3.5 py-2 text-[13.5px] font-semibold text-[#12304A]">
+        规格与往来别名 <span className="ml-1 rounded-full bg-[#E6F6F6] px-1.5 py-0.5 text-[11px] text-[#0B6E78]">{specs.length}</span>
+      </Link>
     </div>
     {err && <p className="err">{err}</p>}
     <form className="flex gap-2"><input className="input max-w-72" name="q" defaultValue={q} placeholder="内部编码、型号或往来别名" /><button className="btn">查找规格</button></form>

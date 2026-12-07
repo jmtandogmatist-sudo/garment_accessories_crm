@@ -64,6 +64,13 @@ export class Session {
     return { status: res.status, type: res.headers.get("content-type") ?? "", size: buf.length, buf, location: res.headers.get("location") };
   }
 
+  /** 请求 JSON API */
+  async json<T = unknown>(url: string) {
+    const res = await this.raw(url);
+    const text = await res.text();
+    return { status: res.status, data: JSON.parse(text) as T };
+  }
+
   /**
    * 提交页面上的一个表单。pick 用来选表单（按钮文字或自定义条件），vals 覆盖字段值。
    * 找不到表单时返回 null（常用来断言"这个按钮不应该出现"）。
