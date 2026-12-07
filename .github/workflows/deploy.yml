@@ -111,13 +111,13 @@ jobs:
 
           rollback() {
             if [[ -n "$PREV" && -d "$PREV" ]]; then
-              ln -sfn "$PREV" "$CUR"
+              sudo ln -sfn "$PREV" "$CUR"
               sudo systemctl restart garment-crm
             fi
           }
           trap rollback ERR
 
-          ln -sfn "$REL" "$CUR"
+          sudo ln -sfn "$REL" "$CUR"
           sudo systemctl restart garment-crm
           for _ in {1..20}; do
             if curl -fsS --max-time 3 http://127.0.0.1:3000/api/health | grep -q '"status":"ok"'; then
@@ -180,13 +180,13 @@ jobs:
 
           rollback() {
             if [[ -n "$PREV" && -d "$PREV" ]]; then
-              ln -sfn "$PREV" "$CUR"
+              sudo ln -sfn "$PREV" "$CUR"
               sudo systemctl restart garment-crm
             fi
           }
           trap rollback ERR
 
-          ln -sfn "$REL" "$CUR"
+          sudo ln -sfn "$REL" "$CUR"
           sudo systemctl restart garment-crm
           for _ in {1..20}; do
             if curl -fsS --max-time 3 http://127.0.0.1:3000/api/health | grep -q '"status":"ok"'; then

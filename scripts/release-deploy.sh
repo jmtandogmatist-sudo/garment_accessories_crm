@@ -49,13 +49,13 @@ npx prisma migrate deploy
 rollback() {
   echo "[remote] Deploy failed! Rolling back to ${PREV:-none}..." >&2
   if [[ -n "$PREV" && -d "$PREV" ]]; then
-    ln -sfn "$PREV" "$CUR"
+    sudo ln -sfn "$PREV" "$CUR"
     sudo systemctl restart garment-crm
   fi
 }
 trap rollback ERR
 
-ln -sfn "$REL" "$CUR"
+sudo ln -sfn "$REL" "$CUR"
 sudo systemctl restart garment-crm
 for _ in {1..25}; do
   if curl -fsS --max-time 3 http://127.0.0.1:3000/api/health | grep -q '"status":"ok"'; then
