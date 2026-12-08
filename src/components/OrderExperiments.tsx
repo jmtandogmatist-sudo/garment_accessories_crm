@@ -8,12 +8,13 @@ import { linkOrderExperiment, unlinkOrderExperiment } from "@/actions/links";
 const verdictColor = (c: string) => (c === "通过" ? "b-grn" : c === "不通过" ? "b-red" : "b-yel");
 
 /** 订单页：关联的实验 */
-export async function OrderExperimentsCard({ orderId, customerId }: { orderId: number; customerId: number }) {
+export async function OrderExperimentsCard({ orderId, customerId, prefix }: { orderId: number; customerId: number; prefix?: React.ReactNode }) {
   const list = await experimentsForOrder(orderId);
   const candidates = await db.experiment.findMany({ where: { customerId, id: { notIn: list.map((x) => x.e.id) } }, orderBy: { testDate: "desc" }, take: 50 });
   const back = `/orders/${orderId}`;
   return (
-    <div className="card">
+    <div className="card relative">
+      {prefix}
       <h3 className="card-title">关联实验（{list.length}）</h3>
       {list.length > 0 ? (
         <ul className="mb-3 space-y-1.5 text-[13px]">

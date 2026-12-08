@@ -8,14 +8,15 @@ import { requireUser } from "@/lib/auth";
 const size = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.ceil(n / 1024)}KB`);
 
 /** 附件区：列表 + 上传。图片显示缩略图，PDF 等可在线打开或下载 */
-export default async function Attachments({ ownerType, ownerId, back, title = "附件", defaultKind = "照片", kinds = KINDS }: {
-  ownerType: OwnerType; ownerId: number; back: string; title?: string; defaultKind?: string; kinds?: string[];
+export default async function Attachments({ ownerType, ownerId, back, title = "附件", defaultKind = "照片", kinds = KINDS, prefix }: {
+  ownerType: OwnerType; ownerId: number; back: string; title?: string; defaultKind?: string; kinds?: string[]; prefix?: React.ReactNode;
 }) {
   const user = await requireUser();
   const list = await db.attachment.findMany({ where: { ownerType, ownerId }, orderBy: { createdAt: "asc" } });
   const users = await db.user.findMany({ where: { id: { in: list.map((a) => a.userId ?? 0) } } });
   return (
-    <div className="card" id="attachments">
+    <div className="card relative" id="attachments">
+      {prefix}
       <h3 className="card-title">{title}（{list.length}）</h3>
       {list.length > 0 && (
         <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">

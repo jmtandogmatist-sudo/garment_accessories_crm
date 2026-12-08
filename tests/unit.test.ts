@@ -26,6 +26,7 @@ import { checkRateLimit } from "../src/lib/rateLimit";
 import { can, rolePermissions } from "../src/lib/policy";
 import { makeConfirmToken, verifyConfirmToken } from "../src/lib/confirmToken";
 import { buildOssUrl, normalizeOssKey, readOssConfigFromEnv, signOssRequest } from "../src/lib/oss";
+import { computeOrderMetrics } from "../src/lib/orderMetrics";
 import { mcQuoteFixture, yayinQuoteFixture } from "../prisma/quote-fixtures";
 
 const mc = parseMcWorkbook(mcQuoteFixture());
@@ -352,5 +353,37 @@ describe("其他", () => {
       prefix: "prod/uploads",
       secure: true,
     });
+  });
+  test("订单金额与毛利 Decimal 计算：精确进价、盘换算及非成本角色脱敏", () => {
+    const res = computeOrderMetrics({
+      canSeeCost: true,
+      isReturn: false,
+      items: [
+        { id: 1, qty: 800, unit: "米", meters: null, amount: "464.00", listPrice: "0.42", markup: 1.25 },
+        { id: 2, qty: 2, unit: "盘", meters: 240, amount: "131.52", listPrice: "0.40", markup: 1.25 },
+      ],
+      purchases: [
+        { status: "部分到货", items: [{ orderItemId: 1, unitCost: "0.3985", arrivedQty: 800 }] },
+        { status: "已作废", items: [{ orderItemId: 2, unitCost: "0.99", arrivedQty: 0 }] },
+      ],
+    });
+    // item 1 cost = 0.3985 * 800 = 318.80; item 2 falls back to listPrice 0.40 * 240 = 96.00 (ignoring void PO)
+    assert.equal(res.total.toFixed(2), "595.52");
+    assert.equal(res.cost?.toFixed(2), "414.80");
+    assert.equal(res.margin?.toFixed(2), "180.72");
+    assert.equal(res.costKnown, true);
+    assert.equal(res.itemCosts[1]?.source, "purchase");
+    assert.equal(res.itemCosts[2]?.source, "list");
+
+    const hidden = computeOrderMetrics({
+      canSeeCost: false,
+      isReturn: false,
+      items: [{ id: 1, qty: 800, unit: "米", meters: null, amount: "464.00", listPrice: "0.42", markup: 1.25 }],
+      purchases: [{ status: "已到货", items: [{ orderItemId: 1, unitCost: "0.3985", arrivedQty: 800 }] }],
+    });
+    assert.equal(hidden.total.toFixed(2), "464.00");
+    assert.equal(hidden.cost, null);
+    assert.equal(hidden.margin, null);
+    assert.deepEqual(hidden.itemCosts, {});
   });
 });
