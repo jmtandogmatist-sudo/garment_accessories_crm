@@ -135,7 +135,7 @@ export default function Nav({ userName, roles, isAdmin, canSeeCost, logout, remi
       <header className="no-print sticky top-0 z-20 flex items-center gap-3 border-b border-white/10 bg-[#0B1E30] px-4 py-3 text-white md:hidden">
         <button onClick={() => setOpen(!open)} className="text-xl leading-none" aria-label="菜单">☰</button>
         <Image src="/brand/yifanda-mark.svg" alt="" width={24} height={24} />
-        <span className="text-[14px] font-semibold tracking-tight">亦凡达业务系统</span>
+        <span className="text-[14px] font-semibold tracking-tight">衣凡达业务系统</span>
         <button type="button" onClick={openCmdK} className="ml-auto rounded-md border border-white/15 bg-white/10 px-2 py-1 text-xs text-slate-200">搜索</button>
         <Link href="/reminders" className="text-sm">🔔{reminders > 0 && <span className={`ml-1 rounded-full px-1.5 text-xs font-semibold ${urgent ? "bg-red-500" : "bg-amber-400 text-slate-900"}`}>{reminders}</span>}</Link>
       </header>
@@ -144,7 +144,7 @@ export default function Nav({ userName, roles, isAdmin, canSeeCost, logout, remi
         <div className="flex items-center gap-2.5 border-b border-white/[0.08] px-4 py-3.5">
           <Image src="/brand/yifanda-mark.svg" alt="" width={32} height={32} className="shrink-0" />
           <div className="min-w-0">
-            <div className="truncate text-[14px] font-semibold tracking-tight">亦凡达业务系统</div>
+            <div className="truncate text-[14px] font-semibold tracking-tight">衣凡达业务系统</div>
             <div className="text-[10.5px] font-medium tracking-wider text-[#6ee7df]">YIFANDA · SEAM</div>
           </div>
         </div>

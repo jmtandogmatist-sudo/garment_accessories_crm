@@ -6,8 +6,7 @@ import { fmtNum, spec, shippedByItem, stuckAt, risk, isOpen } from "../orders";
 import { queryOrders, queryExperiments } from "../orderQuery";
 import { experimentsForOrder, ordersForExperiment } from "../links";
 import { ORDER_SECTIONS, EXPERIMENT_SECTIONS, pickSections } from "./sections";
-import fs from "fs/promises";
-import { filePath } from "../files";
+import { readFileBytes } from "../files";
 import { imageSize, type ExportDoc, type Block } from "./render";
 
 const v = (x: unknown) => (x == null || x === "" ? "—" : String(x));
@@ -25,7 +24,7 @@ async function attachmentBlocks(ownerType: string, ownerId: number, always = fal
   const skipped: string[] = [];
   for (const a of list.filter((x) => x.mime.startsWith("image/"))) {
     let buf: Buffer;
-    try { buf = await fs.readFile(filePath(a.storeKey)); } catch { skipped.push(`${a.fileName}（文件丢失）`); continue; }
+    try { buf = await readFileBytes(a.storeKey); } catch { skipped.push(`${a.fileName}（文件丢失）`); continue; }
     const size = imageSize(buf);
     if (!size) { skipped.push(`${a.fileName}（格式不支持放进文件，请在系统里查看）`); continue; }
     blocks.push({ type: "image", data: buf, ...size, caption: `${a.kind}：${a.fileName}${a.note ? ` · ${a.note}` : ""}` });

@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import type { Inquiry, Prisma } from "@prisma/client";
 import { findPublicProduct, productPath } from "@/lib/publicCatalog";
 import { db } from "@/lib/db";
-import { requireUser } from "@/lib/auth";
+import { requirePermission } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rateLimit";
 import { dayKey } from "@/lib/dates";
 import { OUR_COMPANY } from "@/lib/company";
@@ -67,7 +67,7 @@ export async function createInquiry(formData: FormData) {
 }
 
 export async function updateInquiryStatus(id: number, formData: FormData) {
-  const u = await requireUser();
+  const u = await requirePermission("inquiry:manage");
   const status = clean(formData.get("status"), 30);
   if (!(INQUIRY_STATUSES as readonly string[]).includes(status)) redirect("/inquiries?err=invalid");
   const ownerRaw = clean(formData.get("ownerId"), 20);
@@ -115,7 +115,7 @@ async function ensureCustomerFromInquiry(inq: Inquiry, salesId: number, tx: Tx):
 
 /** 一键转为正式客户（自动去重同名客户并带入联系人） */
 export async function convertInquiryToCustomer(id: number) {
-  const u = await requireUser();
+  const u = await requirePermission("inquiry:manage");
   const customerId = await db.$transaction(async (tx) => {
     const inq = await tx.inquiry.findUniqueOrThrow({ where: { id } });
     const cid = await ensureCustomerFromInquiry(inq, inq.ownerId ?? u.id, tx);
@@ -137,7 +137,7 @@ export async function convertInquiryToCustomer(id: number) {
 
 /** 一键转为实验记录（自动建客户 + 创建实验 + 回写线索关联） */
 export async function convertInquiryToExperiment(id: number) {
-  const u = await requireUser();
+  const u = await requirePermission("inquiry:manage");
   const expId = await db.$transaction(async (tx) => {
     const inq = await tx.inquiry.findUniqueOrThrow({ where: { id } });
     if (inq.experimentId) return inq.experimentId;
@@ -182,7 +182,7 @@ export async function convertInquiryToExperiment(id: number) {
 
 /** 一键转为生产问题（自动建客户 + 创建生产问题 + 回写线索关联） */
 export async function convertInquiryToIssue(id: number) {
-  const u = await requireUser();
+  const u = await requirePermission("inquiry:manage");
   const issueId = await db.$transaction(async (tx) => {
     const inq = await tx.inquiry.findUniqueOrThrow({ where: { id } });
     if (inq.issueId) return inq.issueId;

@@ -2,7 +2,7 @@
 import { redirect, unstable_rethrow } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { requireUser } from "@/lib/auth";
+import { requirePermission } from "@/lib/auth";
 import { dayKey, parseDay } from "@/lib/dates";
 import { IN_TYPES, OUT_TYPES, defaultWarehouse, nextVoucher, isHeldLot, stockLots, skuLabel } from "@/lib/inventory";
 import { withLock } from "@/lib/mutex";
@@ -41,7 +41,7 @@ async function assertNoNegative(tx: Parameters<Parameters<typeof db.$transaction
 /** 手工入库：期初、无订单的采购、客户退回、其他 */
 export async function stockIn(f: FormData) {
   await guard("/inventory/in", async () => {
-    const u = await requireUser();
+    const u = await requirePermission("inventory:write");
     const type = s(f, "type") ?? "其他入库";
     if (!IN_TYPES.includes(type)) throw new Error("入库类型不对");
     const modelCode = s(f, "modelCode")?.toUpperCase();
@@ -50,7 +50,7 @@ export async function stockIn(f: FormData) {
     const unit = s(f, "unit") === "平方米" ? "平方米" : "米";
     const perRoll = n(f, "perRoll");
     const baseQty = s(f, "qtyUnit") === "盘" ? qty * (perRoll || 100) : qty;
-    const unitCost = n(f, "unitCost");
+    const unitCost = u.canSeeCost ? n(f, "unitCost") : null;
     if (unitCost != null && unitCost < 0) throw new Error("入库成本不能为负数");
     const voucherNo = await nextVoucher("IN");
     const wh = n(f, "warehouseId") ?? (await defaultWarehouse()).id;
@@ -69,7 +69,7 @@ export async function stockIn(f: FormData) {
 /** 手工出库：从指定批次出（退供应商、报废、样品领用、其他） */
 export async function stockOut(f: FormData) {
   await guard("/inventory/out", async () => {
-    const u = await requireUser();
+    const u = await requirePermission("inventory:write");
     const type = s(f, "type") ?? "其他出库";
     if (!OUT_TYPES.includes(type)) throw new Error("出库类型不对");
     const lotKey = s(f, "lot");
@@ -99,7 +99,7 @@ export async function stockOut(f: FormData) {
 /** 盘点：按实盘数生成盘盈 / 盘亏 */
 export async function stockCount(f: FormData) {
   await guard("/inventory/count", async () => {
-    const u = await requireUser();
+    const u = await requirePermission("inventory:write");
     const wid = n(f, "warehouseId");
     const date = parseDay(s(f, "date") ?? dayKey(new Date()));
     const { voucherNo, changed } = await withLock("stock", () =>
@@ -134,7 +134,7 @@ export async function stockCount(f: FormData) {
 /** 调拨：从一个仓库移到另一个仓库 */
 export async function stockTransfer(f: FormData) {
   await guard("/inventory/out?tab=transfer", async () => {
-    const u = await requireUser();
+    const u = await requirePermission("inventory:write");
     const lotKey = s(f, "lot");
     const qty = n(f, "qty");
     const to = n(f, "toWarehouseId");
@@ -160,7 +160,7 @@ export async function stockTransfer(f: FormData) {
 /** 撤销手工单据（系统自动产生的到仓入库、发货出库要在订单里改） */
 export async function voidVoucher(voucherNo: string) {
   await guard("/inventory/moves", async () => {
-    const u = await requireUser();
+    const u = await requirePermission("inventory:write");
     await withLock("stock", () =>
       db.$transaction(async (tx) => {
         await lockKeys(tx, "stock");
@@ -178,7 +178,7 @@ export async function voidVoucher(voucherNo: string) {
 
 export async function setSafetyStock(f: FormData) {
   await guard("/inventory", async () => {
-    await requireUser();
+    await requirePermission("inventory:write");
     const modelCode = s(f, "modelCode");
     if (!modelCode) throw new Error("缺少型号");
     const key = { modelCode, thickness: n(f, "thickness") ?? 0, width: n(f, "width") ?? 0, color: s(f, "color") ?? "", unit: s(f, "unit") ?? "米" };
@@ -190,7 +190,7 @@ export async function setSafetyStock(f: FormData) {
 
 export async function saveWarehouse(id: number | null, f: FormData) {
   await guard("/inventory/warehouses", async () => {
-    await requireUser();
+    await requirePermission("inventory:write");
     const name = s(f, "name");
     if (!name) throw new Error("请填写仓库名称");
     const data = { name, address: s(f, "address"), active: f.get("active") !== "0" };

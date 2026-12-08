@@ -496,8 +496,7 @@ export async function reviewPurchaseReceipt(orderId: number, receiptId: number, 
 
 /** 修改采购单进价 / 备注（仅老板、财务） */
 export async function updatePurchase(purchaseId: number, formData: FormData) {
-  const user = await requireUser();
-  if (!user.canSeeCost) throw new Error("没有权限");
+  const user = await requirePermission("cost:write");
   const p = await db.purchaseOrder.findUniqueOrThrow({ where: { id: purchaseId }, include: { items: true } });
   const changes: string[] = [];
   await db.$transaction(async (tx) => {
@@ -730,7 +729,7 @@ export async function cancelOrder(id: number, formData: FormData) {
 /** 登记收到客户退回的货 */
 export async function receiveReturn(id: number, formData: FormData) {
   await guard(id, async () => {
-    const user = await requireUser();
+    const user = await requirePermission("order:write");
     await withLock("stock", () =>
       withLock(`order:${id}`, () =>
         db.$transaction(async (tx) => {
@@ -778,7 +777,7 @@ export async function receiveReturn(id: number, formData: FormData) {
 /** 结束退换货：退货要登记退款 / 冲账；补差价要登记金额（无需退货）；换货要先有换货发货单 */
 export async function completeReturn(id: number, formData: FormData) {
   await guard(id, async () => {
-    const user = await requireUser();
+    const user = await requirePermission("order:write");
     await withLock(`order:${id}`, () =>
       db.$transaction(async (tx) => {
         await lockKeys(tx, `order:${id}`);

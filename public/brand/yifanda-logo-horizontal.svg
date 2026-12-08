@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 128" role="img" aria-labelledby="title desc">
-  <title id="title">亦凡达 YIFANDA SEAM SOLUTIONS</title>
-  <desc id="desc">接缝 Y 图形与亦凡达中英文品牌组合</desc>
+  <title id="title">衣凡达 YIFANDA SEAM SOLUTIONS</title>
+  <desc id="desc">接缝 Y 图形与衣凡达中英文品牌组合</desc>
   <path fill="#12304A" d="M12 18h31l21 26 21-26h31L77 66v44H51V66L12 18Z"/>
   <path fill="#00A6A6" d="M59 48h10v62H59z"/>
   <g fill="#12304A" font-family="'Source Han Sans SC','Noto Sans CJK SC','PingFang SC',sans-serif">
-    <text x="148" y="62" font-size="48" font-weight="700" letter-spacing="4">亦凡达</text>
+    <text x="148" y="62" font-size="48" font-weight="700" letter-spacing="4">衣凡达</text>
     <text x="150" y="93" font-size="25" font-weight="700" letter-spacing="5">YIFANDA</text>
   </g>
   <text x="332" y="93" fill="#00A6A6" font-family="Arial,sans-serif" font-size="15" font-weight="700" letter-spacing="3">SEAM SOLUTIONS</text>

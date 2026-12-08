@@ -48,7 +48,7 @@ export default async function InquiriesPage({ searchParams }: { searchParams: Pr
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-semibold">官网线索</h1>
-          <p className="sub">来自亦凡达官网的选型、样品、报价、测试与生产问题需求，支持分配负责人并一键转为客户、实验或生产问题。</p>
+          <p className="sub">来自衣凡达官网的选型、样品、报价、测试与生产问题需求，支持分配负责人并一键转为客户、实验或生产问题。</p>
         </div>
         <a href="/website#contact" target="_blank" className="btn">打开官网表单 ↗</a>
       </div>

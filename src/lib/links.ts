@@ -1,3 +1,4 @@
+import "server-only";
 import { db } from "./db";
 
 /** 订单关联的实验：手工关联 + 订单型号所用方案对应的实验（自动） */

@@ -1,3 +1,4 @@
+import "server-only";
 import { db } from "./db";
 import { CLOSED, risk, stuckAt, unmadeHours, UNMADE_HOURS } from "./orders";
 import { OPEN_ISSUE } from "./issues";

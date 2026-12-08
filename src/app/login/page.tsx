@@ -20,7 +20,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <div className="relative flex items-center gap-3">
           <Image src="/brand/yifanda-mark.svg" alt="" width={40} height={40} />
           <div>
-            <div className="text-base font-semibold tracking-tight">亦凡达 YIFANDA</div>
+            <div className="text-base font-semibold tracking-tight">衣凡达 YIFANDA</div>
             <div className="text-[11px] tracking-[0.18em] text-[#79EFE7] uppercase">Seam Solutions OS</div>
           </div>
         </div>
@@ -53,7 +53,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
               <Image src="/brand/yifanda-mark.svg" alt="" width={32} height={32} />
             </div>
             <div>
-              <h1 className="text-lg font-semibold tracking-tight text-[#12304A]">亦凡达业务系统</h1>
+              <h1 className="text-lg font-semibold tracking-tight text-brand-navy">衣凡达业务系统</h1>
               <p className="sub">使用团队账号登录工作台</p>
             </div>
           </div>
@@ -74,7 +74,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
 
           <div className="mt-6 border-t border-slate-100 pt-4 text-center">
             <p className="sub">试用账号见项目里的 README.md</p>
-            <Link href="/website" className="mt-2.5 inline-block text-xs font-medium text-[#0B6E78] hover:underline">访问亦凡达官网 ↗</Link>
+            <Link href="/website" className="mt-2.5 inline-block text-xs font-medium text-brand-teal-dark hover:underline">访问衣凡达官网 ↗</Link>
           </div>
         </form>
       </div>

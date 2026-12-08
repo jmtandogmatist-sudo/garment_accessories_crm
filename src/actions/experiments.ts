@@ -2,7 +2,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { requireUser } from "@/lib/auth";
+import { requirePermission } from "@/lib/auth";
 import { dayKey, parseDay } from "@/lib/dates";
 import { OUR_COMPANY } from "@/lib/company";
 import { nextCode, parseTailSeq } from "@/lib/seq";
@@ -21,7 +21,7 @@ const n = (f: FormData, k: string) => {
 };
 
 export async function createExperiment(f: FormData) {
-  await requireUser();
+  const u = await requirePermission("experiment:write");
   const customerId = n(f, "customerId");
   const fabric = s(f, "fabric");
   const modelCode = s(f, "modelCode");
@@ -43,7 +43,6 @@ export async function createExperiment(f: FormData) {
   });
   const orderId = Number(f.get("orderId")) || null;
   if (orderId) {
-    const u = await requireUser();
     await db.orderExperiment.create({ data: { orderId, experimentId: e.id, note: "为这张订单做的实验", userId: u.id } });
     await db.followUp.create({ data: { orderId, userId: u.id, content: `新建实验 ${e.no} 并关联`, isSystem: true } });
   }
@@ -51,7 +50,7 @@ export async function createExperiment(f: FormData) {
 }
 
 export async function saveResults(id: number, f: FormData) {
-  await requireUser();
+  await requirePermission("experiment:write");
   const tests = await db.experimentTest.findMany({ where: { experimentId: id } });
   await db.$transaction([
     ...tests.map((t) =>
@@ -70,20 +69,20 @@ export async function saveResults(id: number, f: FormData) {
 }
 
 export async function addTestToExperiment(id: number, f: FormData) {
-  await requireUser();
+  await requirePermission("experiment:write");
   const testItemId = n(f, "testItemId");
   if (testItemId) await db.experimentTest.create({ data: { experimentId: id, testItemId } });
   revalidatePath(`/experiments/${id}`);
 }
 
 export async function removeTest(testId: number) {
-  await requireUser();
+  await requirePermission("experiment:write");
   const t = await db.experimentTest.delete({ where: { id: testId } });
   revalidatePath(`/experiments/${t.experimentId}`);
 }
 
 export async function saveValidationProcess(id: number, f: FormData) {
-  await requireUser();
+  await requirePermission("experiment:write");
   const process = Object.fromEntries(Object.keys(processFields).map(key => [key, (s(f, key) ?? "").slice(0, 3000)]));
   await db.$transaction(async tx => {
     await lockKeys(tx, `experiment:${id}`);
@@ -125,7 +124,7 @@ async function publishScheme(id: number, revision: boolean) {
 }
 
 export async function createScheme(id: number, revision = false) {
-  await requireUser();
+  await requirePermission("experiment:write");
   try {
     await publishScheme(id, revision);
   } catch (err) {
@@ -136,7 +135,7 @@ export async function createScheme(id: number, revision = false) {
 }
 
 export async function toggleScheme(schemeId: number) {
-  await requireUser();
+  await requirePermission("experiment:write");
   const initial = await db.scheme.findUniqueOrThrow({ where: { id: schemeId } });
   const sc = await db.$transaction(async tx => {
     await lockKeys(tx, `experiment:${initial.experimentId ?? schemeId}`);
@@ -153,7 +152,7 @@ export async function toggleScheme(schemeId: number) {
  * 没有确认方案的先自动形成方案，这样制单时可以一键带出型号。
  */
 export async function quickReceive(id: number) {
-  const u = await requireUser();
+  const u = await requirePermission("order:write");
   const e = await db.experiment.findUniqueOrThrow({ where: { id }, include: { customer: true, schemes: { where: { active: true } } } });
   if (e.conclusion !== "通过") redirect(`/experiments/${id}?err=${encodeURIComponent("实验通过后才能一键接单")}`);
   let scheme;

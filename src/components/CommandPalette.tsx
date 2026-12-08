@@ -172,7 +172,7 @@ export default function CommandPalette({ canSeeCost, isAdmin }: { canSeeCost: bo
             <span>↵ 打开</span>
             <span>ESC 关闭</span>
           </div>
-          <span>亦凡达全局命令面板</span>
+          <span>衣凡达全局命令面板</span>
         </div>
       </div>
     </div>
