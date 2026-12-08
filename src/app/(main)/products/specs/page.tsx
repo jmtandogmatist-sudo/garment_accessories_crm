@@ -18,16 +18,16 @@ export default async function Specs({ searchParams }: { searchParams: Promise<{ 
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight text-[#12304A]">产品与价格</h1>
+        <h1 className="text-xl font-semibold tracking-tight text-brand-navy">产品与价格</h1>
         <p className="sub">管理内部规格编码、客户 / 供应商往来别名及替代规则。</p>
       </div>
     </div>
-    <div className="flex items-center gap-1 border-b border-slate-200">
-      <Link href="/products" className="border-b-2 border-transparent px-3.5 py-2 text-[13.5px] font-medium text-slate-500 transition-colors hover:text-slate-800">
+    <div className="flex items-center gap-1 border-b border-border-subtle">
+      <Link href="/products" className="border-b-2 border-transparent px-3.5 py-2 text-[13.5px] font-medium text-ink-secondary transition-colors hover:text-ink">
         产品价格目录
       </Link>
-      <Link href="/products/specs" className="border-b-2 border-[#00A6A6] px-3.5 py-2 text-[13.5px] font-semibold text-[#12304A]">
-        规格与往来别名 <span className="ml-1 rounded-full bg-[#E6F6F6] px-1.5 py-0.5 text-[11px] text-[#0B6E78]">{specs.length}</span>
+      <Link href="/products/specs" className="border-b-2 border-brand-teal px-3.5 py-2 text-[13.5px] font-semibold text-brand-navy">
+        规格与往来别名 <span className="ml-1 rounded-full bg-brand-teal-soft px-1.5 py-0.5 font-mono text-[11px] font-semibold text-brand-teal-dark tabular-nums">{specs.length}</span>
       </Link>
     </div>
     {err && <p className="err">{err}</p>}
@@ -47,8 +47,8 @@ export default async function Specs({ searchParams }: { searchParams: Promise<{ 
       </form>
     </details>}
     {rows.map(s => <article key={s.id} className="card space-y-2">
-      <h2 className="font-semibold">{s.code} · {s.modelCode} <span className={`badge ${s.active ? "b-gray" : "b-yel"}`}>{s.active ? "启用" : "停用"}</span></h2>
-      <p className="sub">{[s.thickness && `厚 ${s.thickness}mm`, s.width && `宽 ${s.width}mm`, s.color, s.unit, s.metersPerRoll && `${s.metersPerRoll} 米/盘`].filter(Boolean).join(" · ")}</p>
+      <h2 className="font-semibold text-brand-navy"><span className="font-mono">{s.code}</span> · <span className="font-mono">{s.modelCode}</span> <span className={`badge ${s.active ? "b-gray" : "b-yel"}`}>{s.active ? "启用" : "停用"}</span></h2>
+      <p className="sub font-mono tabular-nums">{[s.thickness && `厚 ${s.thickness}mm`, s.width && `宽 ${s.width}mm`, s.color, s.unit, s.metersPerRoll && `${s.metersPerRoll} 米/盘`].filter(Boolean).join(" · ")}</p>
       {s.substituteId && <p className="text-sm">替代规格 {specs.find(p => p.id === s.substituteId)?.code} · {s.useConditions}</p>}
       {s.aliases.map(a => <div key={a.id} className="flex items-center gap-2 text-sm">
         <span>{a.partyType === "customer" ? "客户" : "供应商"} · {(a.partyType === "customer" ? customers : suppliers).find(p => p.id === a.partyId)?.name ?? "历史往来方"} · {a.alias}</span>

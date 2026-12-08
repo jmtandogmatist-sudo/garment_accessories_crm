@@ -1,6 +1,8 @@
+import { Decimal } from "@prisma/client/runtime/index-browser";
 import { getUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { amountOf, lookupListPrice, round, toMeters, type SeriesPriceInfo } from "@/lib/pricing";
+import { cents, decimal } from "@/lib/money";
+import { amountOf, lookupListPrice, toMeters, type SeriesPriceInfo } from "@/lib/pricing";
 import { parseId } from "@/lib/params";
 import { formatModelRange } from "@/lib/productTaxonomy";
 
@@ -116,7 +118,10 @@ export async function GET(req: Request) {
   const lp = lookupListPrice(info, effectiveThickness, effectiveWidth, taxIncluded);
   const markup = customerMarkup?.markup ?? series.defaultMarkup;
   const markupSource = customerMarkup ? "客户专属" : "系列默认";
-  const suggestedPrice = lp.price > 0 ? round(lp.price * markup, 3) : 0;
+  const suggestedPrice =
+    lp.price > 0
+      ? decimal(lp.price).times(decimal(markup)).toDecimalPlaces(3, Decimal.ROUND_HALF_UP).toNumber()
+      : 0;
   const meters = toMeters(qty, unit, series.metersPerRoll);
   const totalAmount = suggestedPrice > 0 ? amountOf(qty, unit, suggestedPrice, series.metersPerRoll) : 0;
 
@@ -142,14 +147,22 @@ export async function GET(req: Request) {
         width: p.width,
         widthLabel: p.widthLabel,
         ...(u.canSeeCost ? { listPrice: chosenBase, priceTax: baseTax, priceNoTax: baseNoTax } : {}),
-        suggestedPrice: round(chosenBase * markup, 3),
+        suggestedPrice: decimal(chosenBase)
+          .times(decimal(markup))
+          .toDecimalPlaces(3, Decimal.ROUND_HALF_UP)
+          .toNumber(),
       };
     });
 
   const costAmount = u.canSeeCost && lp.price > 0 ? amountOf(qty, unit, lp.price, series.metersPerRoll) : null;
-  const grossProfit = u.canSeeCost && costAmount != null ? round(totalAmount - costAmount, 2) : null;
+  const grossProfit =
+    u.canSeeCost && costAmount != null
+      ? cents(decimal(totalAmount).minus(decimal(costAmount))).toNumber()
+      : null;
   const grossMarginPct =
-    u.canSeeCost && grossProfit != null && totalAmount > 0 ? round((grossProfit / totalAmount) * 100, 1) : null;
+    u.canSeeCost && grossProfit != null && totalAmount > 0
+      ? decimal(grossProfit).div(decimal(totalAmount)).times(100).toDecimalPlaces(1, Decimal.ROUND_HALF_UP).toNumber()
+      : null;
 
   return Response.json({
     series: {

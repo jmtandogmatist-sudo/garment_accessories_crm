@@ -1,6 +1,7 @@
 // 纯函数：价格计算。前端录单和后端都用这一份逻辑。
 
-import { lineAmount } from "./money";
+import { Decimal } from "@prisma/client/runtime/index-browser";
+import { decimal, lineAmount } from "./money";
 
 export type PriceRow = {
   thickness: number;
@@ -26,13 +27,20 @@ export type ListPriceResult = {
 };
 
 const eq = (a: number, b: number) => Math.abs(a - b) < 1e-6;
-export const round = (n: number, d = 3) => Math.round(n * 10 ** d) / 10 ** d;
+const toDec = (v: number | { toString(): string } | null | undefined) =>
+  decimal(typeof v === "number" ? v : v?.toString());
+export const round = (n: number, d = 3) =>
+  decimal(n).toDecimalPlaces(d, Decimal.ROUND_HALF_UP).toNumber();
 
 /** 系列中含税价 / 不含税价的平均比例，用来从不含税推算含税 */
 function taxRatio(s: SeriesPriceInfo) {
   const pairs = s.prices.filter((p) => Number(p.priceNoTax) > 0);
-  if (!pairs.length) return 1;
-  return pairs.reduce((a, p) => a + Number(p.priceTax) / Number(p.priceNoTax), 0) / pairs.length;
+  if (!pairs.length) return decimal(1);
+  let sum = decimal(0);
+  for (const p of pairs) {
+    sum = sum.plus(toDec(p.priceTax).div(toDec(p.priceNoTax!)));
+  }
+  return sum.div(decimal(pairs.length));
 }
 
 export function lookupListPrice(
@@ -63,15 +71,19 @@ export function lookupListPrice(
   // 非标宽度：整幅价 × 宽度
   const fw = s.fullWidths.find((x) => eq(x.thickness, thickness));
   if (fw) {
-    const noTax = (Number(fw.pricePerSqm) * w) / 1000;
-    const price = taxIncluded ? noTax * taxRatio(s) : noTax;
-    return { price: round(price), source: "整幅价推算", note: `整幅 ${fw.pricePerSqm} 元/㎡ × ${w}mm` };
+    const noTax = toDec(fw.pricePerSqm).times(decimal(w)).div(1000);
+    const price = taxIncluded ? noTax.times(taxRatio(s)) : noTax;
+    return { price: price.toDecimalPlaces(3, Decimal.ROUND_HALF_UP).toNumber(), source: "整幅价推算", note: `整幅 ${fw.pricePerSqm} 元/㎡ × ${w}mm` };
   }
   // 没有整幅价：用同厚度相邻宽度按比例推算
   const same = s.prices.filter((x) => eq(x.thickness, thickness) && x.width);
   if (same.length) {
-    const perMm = same.reduce((a, x) => a + pick(x) / (x.width as number), 0) / same.length;
-    return { price: round(perMm * w), source: "整幅价推算", note: "按同厚度每毫米均价推算" };
+    let perMmSum = decimal(0);
+    for (const x of same) {
+      perMmSum = perMmSum.plus(decimal(pick(x)).div(decimal(x.width as number)));
+    }
+    const perMm = perMmSum.div(decimal(same.length));
+    return { price: perMm.times(decimal(w)).toDecimalPlaces(3, Decimal.ROUND_HALF_UP).toNumber(), source: "整幅价推算", note: "按同厚度每毫米均价推算" };
   }
   return { price: 0, source: "无" };
 }

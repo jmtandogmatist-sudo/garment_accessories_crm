@@ -27,6 +27,7 @@ import { can, rolePermissions } from "../src/lib/policy";
 import { makeConfirmToken, verifyConfirmToken } from "../src/lib/confirmToken";
 import { buildOssUrl, normalizeOssKey, readOssConfigFromEnv, signOssRequest } from "../src/lib/oss";
 import { computeOrderMetrics } from "../src/lib/orderMetrics";
+import { buildPriceMatrix, matrixCellKey } from "../src/lib/productMatrix";
 import { mcQuoteFixture, yayinQuoteFixture } from "../prisma/quote-fixtures";
 
 const mc = parseMcWorkbook(mcQuoteFixture());
@@ -385,5 +386,34 @@ describe("其他", () => {
     assert.equal(hidden.cost, null);
     assert.equal(hidden.margin, null);
     assert.deepEqual(hidden.itemCosts, {});
+  });
+  test("二维规格价格矩阵构建与非成本角色严格脱敏", () => {
+    const sample = [
+      { id: 10, thickness: 0.25, width: 12, widthLabel: null, priceTax: "0.320", priceNoTax: "0.300" },
+      { id: 11, thickness: 0.25, width: 20, widthLabel: null, priceTax: "0.520", priceNoTax: null },
+      { id: 12, thickness: 0.3, width: 12, widthLabel: null, priceTax: "0.380", priceNoTax: "0.358" },
+    ];
+    const bossMatrix = buildPriceMatrix({
+      prices: sample,
+      pricingUnit: "米",
+      defaultMarkup: 1.25,
+      canSeeCost: true,
+    });
+    assert.deepEqual(bossMatrix.thicknesses, [0.25, 0.3]);
+    assert.deepEqual(bossMatrix.columns.map((c) => c.label), ["12mm", "20mm"]);
+    assert.equal(bossMatrix.cells[matrixCellKey(0.25, "w:12")]?.priceTax, "0.320");
+    assert.equal(bossMatrix.cells[matrixCellKey(0.25, "w:12")]?.priceNoTax, "0.300");
+    assert.equal(bossMatrix.cells[matrixCellKey(0.25, "w:12")]?.refPriceTax, null);
+
+    const salesMatrix = buildPriceMatrix({
+      prices: sample,
+      pricingUnit: "米",
+      defaultMarkup: 1.25,
+      canSeeCost: false,
+    });
+    const salesCell = salesMatrix.cells[matrixCellKey(0.25, "w:12")];
+    assert.equal(salesCell?.priceTax, null);
+    assert.equal(salesCell?.priceNoTax, null);
+    assert.equal(salesCell?.refPriceTax, 0.4);
   });
 });
