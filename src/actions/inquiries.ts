@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import type { Inquiry, Prisma } from "@prisma/client";
 import { findPublicProduct, productPath } from "@/lib/publicCatalog";
 import { db } from "@/lib/db";
+import { lockKeys } from "@/lib/dbLock";
 import { requirePermission } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rateLimit";
 import { dayKey } from "@/lib/dates";
@@ -68,29 +69,48 @@ export async function createInquiry(formData: FormData) {
 
 export async function updateInquiryStatus(id: number, formData: FormData) {
   const u = await requirePermission("inquiry:manage");
+  if (!Number.isSafeInteger(id) || id <= 0) redirect("/inquiries?err=invalid");
+
   const status = clean(formData.get("status"), 30);
   if (!(INQUIRY_STATUSES as readonly string[]).includes(status)) redirect("/inquiries?err=invalid");
+
   const ownerRaw = clean(formData.get("ownerId"), 20);
-  const ownerId = ownerRaw && /^\d+$/.test(ownerRaw) ? Number(ownerRaw) : null;
+  const requestedOwnerId = ownerRaw && /^\d+$/.test(ownerRaw) ? Number(ownerRaw) : null;
   const hasOwnerField = formData.has("ownerId");
   const hasNoteField = formData.has("ownerNote");
   const ownerNote = hasNoteField ? clean(formData.get("ownerNote"), 500) || null : undefined;
 
-  const updated = await db.inquiry.update({
-    where: { id },
-    data: {
-      status,
-      ...(hasOwnerField ? { ownerId } : {}),
-      ...(hasNoteField ? { ownerNote } : {}),
-    },
+  await db.$transaction(async (tx) => {
+    await lockKeys(tx, `inquiry:${id}`);
+    let resolvedOwnerId: number | null = null;
+    if (requestedOwnerId) {
+      const targetUser = await tx.user.findFirst({
+        where: { id: requestedOwnerId, active: true },
+        select: { id: true },
+      });
+      resolvedOwnerId = targetUser?.id ?? null;
+    }
+
+    const updated = await tx.inquiry.update({
+      where: { id },
+      data: {
+        status,
+        ...(hasOwnerField ? { ownerId: resolvedOwnerId } : {}),
+        ...(hasNoteField ? { ownerNote } : {}),
+      },
+    });
+    await recordAudit(
+      {
+        user: u,
+        action: "inquiry.update",
+        entityType: "inquiry",
+        entityId: id,
+        summary: `更新线索 ${updated.no} 状态为 ${status}`,
+      },
+      tx,
+    );
   });
-  await recordAudit({
-    user: u,
-    action: "inquiry.update",
-    entityType: "inquiry",
-    entityId: id,
-    summary: `更新线索 ${updated.no} 状态为 ${status}`,
-  });
+
   revalidatePath("/inquiries");
   redirect("/inquiries?msg=updated");
 }
@@ -113,10 +133,13 @@ async function ensureCustomerFromInquiry(inq: Inquiry, salesId: number, tx: Tx):
   return created.id;
 }
 
-/** 一键转为正式客户（自动去重同名客户并带入联系人） */
+/** 一键转为正式客户（加线索级事务锁防并发重复创建，并自动去重同名客户） */
 export async function convertInquiryToCustomer(id: number) {
   const u = await requirePermission("inquiry:manage");
+  if (!Number.isSafeInteger(id) || id <= 0) redirect("/inquiries?err=invalid");
+
   const customerId = await db.$transaction(async (tx) => {
+    await lockKeys(tx, `inquiry:${id}`);
     const inq = await tx.inquiry.findUniqueOrThrow({ where: { id } });
     const cid = await ensureCustomerFromInquiry(inq, inq.ownerId ?? u.id, tx);
     await tx.inquiry.update({
@@ -127,7 +150,16 @@ export async function convertInquiryToCustomer(id: number) {
         status: inq.status === "新线索" ? "已联系" : inq.status,
       },
     });
-    await recordAudit({ user: u, action: "inquiry.convertCustomer", entityType: "inquiry", entityId: id, summary: `线索 ${inq.no}（${inq.company}）转为客户 #${cid}` }, tx);
+    await recordAudit(
+      {
+        user: u,
+        action: "inquiry.convertCustomer",
+        entityType: "inquiry",
+        entityId: id,
+        summary: `线索 ${inq.no}（${inq.company}）转为客户 #${cid}`,
+      },
+      tx,
+    );
     return cid;
   });
   revalidatePath("/inquiries");
@@ -135,10 +167,13 @@ export async function convertInquiryToCustomer(id: number) {
   redirect(`/customers/${customerId}?msg=${encodeURIComponent("已从官网线索关联 / 创建客户")}`);
 }
 
-/** 一键转为实验记录（自动建客户 + 创建实验 + 回写线索关联） */
+/** 一键转为实验记录（加线索级事务锁防连点重复建单，自动建客户并回写关联） */
 export async function convertInquiryToExperiment(id: number) {
   const u = await requirePermission("inquiry:manage");
+  if (!Number.isSafeInteger(id) || id <= 0) redirect("/inquiries?err=invalid");
+
   const expId = await db.$transaction(async (tx) => {
+    await lockKeys(tx, `inquiry:${id}`);
     const inq = await tx.inquiry.findUniqueOrThrow({ where: { id } });
     if (inq.experimentId) return inq.experimentId;
     const cid = await ensureCustomerFromInquiry(inq, inq.ownerId ?? u.id, tx);
@@ -172,7 +207,10 @@ export async function convertInquiryToExperiment(id: number) {
       where: { id },
       data: { customerId: cid, experimentId: exp.id, ownerId: inq.ownerId ?? u.id, status: "测试中" },
     });
-    await recordAudit({ user: u, action: "inquiry.convertExperiment", entityType: "inquiry", entityId: id, summary: `线索 ${inq.no} 转为实验 ${exp.no}` }, tx);
+    await recordAudit(
+      { user: u, action: "inquiry.convertExperiment", entityType: "inquiry", entityId: id, summary: `线索 ${inq.no} 转为实验 ${exp.no}` },
+      tx,
+    );
     return exp.id;
   });
   revalidatePath("/inquiries");
@@ -180,10 +218,13 @@ export async function convertInquiryToExperiment(id: number) {
   redirect(`/experiments/${expId}?msg=${encodeURIComponent("已从官网线索创建实验记录，请补充测试项目与工艺参数")}`);
 }
 
-/** 一键转为生产问题（自动建客户 + 创建生产问题 + 回写线索关联） */
+/** 一键转为生产问题（加线索级事务锁防连点重复建单，自动建客户并回写关联） */
 export async function convertInquiryToIssue(id: number) {
   const u = await requirePermission("inquiry:manage");
+  if (!Number.isSafeInteger(id) || id <= 0) redirect("/inquiries?err=invalid");
+
   const issueId = await db.$transaction(async (tx) => {
+    await lockKeys(tx, `inquiry:${id}`);
     const inq = await tx.inquiry.findUniqueOrThrow({ where: { id } });
     if (inq.issueId) return inq.issueId;
     const cid = await ensureCustomerFromInquiry(inq, inq.ownerId ?? u.id, tx);
@@ -218,7 +259,10 @@ export async function convertInquiryToIssue(id: number) {
       where: { id },
       data: { customerId: cid, issueId: issue.id, ownerId: inq.ownerId ?? u.id, status: "已转化" },
     });
-    await recordAudit({ user: u, action: "inquiry.convertIssue", entityType: "inquiry", entityId: id, summary: `线索 ${inq.no} 转为生产问题 ${issue.no}` }, tx);
+    await recordAudit(
+      { user: u, action: "inquiry.convertIssue", entityType: "inquiry", entityId: id, summary: `线索 ${inq.no} 转为生产问题 ${issue.no}` },
+      tx,
+    );
     return issue.id;
   });
   revalidatePath("/inquiries");

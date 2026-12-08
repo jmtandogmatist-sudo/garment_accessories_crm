@@ -1,5 +1,5 @@
 import { Session, check, expect, moduleStart } from "../client";
-import { boss, li, db } from "./ctx";
+import { boss, li, fang, db } from "./ctx";
 
 export async function runPhase1() {
   moduleStart("M17 Phase 1：确认单 PNG、官网线索闭环与审计日志");
@@ -37,6 +37,10 @@ export async function runPhase1() {
     inqId = inq.id;
     const list = await boss.get("/inquiries?tab=新线索");
     expect(list.text.includes(inq.no) && list.text.includes("E2E 极地户外有限公司"), "新线索列表里没有刚提交的线索");
+    const searched = await boss.get("/inquiries?q=极地户外");
+    expect(searched.text.includes(inq.no), "官网线索关键词检索未命中");
+    const roPage = await fang.get("/inquiries");
+    expect(roPage.text.includes("只读视图") && !roPage.html.includes("转实验") && !roPage.html.includes("转问题"), "无 inquiry:manage 权限角色仍看到官网线索操作按钮");
     const rem = await boss.get("/reminders?all=1");
     expect(rem.text.includes("官网新线索") && rem.text.includes("E2E 极地户外有限公司"), "提醒中心没有官网新线索");
     return inq.no;

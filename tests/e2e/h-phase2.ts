@@ -47,6 +47,8 @@ export async function runPhase2() {
     await boss.submit("/publish", "发布到官网");
     const pub = await db.publishedContent.findUniqueOrThrow({ where: { id: draft.id } });
     expect(pub.status === "已发布" && !!pub.publishedBy, `发布状态 ${pub.status}`);
+    const pubList = await boss.get("/publish");
+    expect(pubList.html.includes(`/website/products/${pub.slug}`), "已发布条目缺少官网详情直达预览链接");
     const site = await new Session().get("/website/products");
     expect(site.status === 200 && site.text.includes(draft.title), "官网未展示已发布的脱敏产品");
 

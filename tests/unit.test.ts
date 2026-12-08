@@ -28,6 +28,7 @@ import { makeConfirmToken, verifyConfirmToken } from "../src/lib/confirmToken";
 import { buildOssUrl, normalizeOssKey, readOssConfigFromEnv, signOssRequest } from "../src/lib/oss";
 import { computeOrderMetrics } from "../src/lib/orderMetrics";
 import { buildPriceMatrix, matrixCellKey } from "../src/lib/productMatrix";
+import { detectPublishLeakRisks } from "../src/lib/publishSanitize";
 import { mcQuoteFixture, yayinQuoteFixture } from "../prisma/quote-fixtures";
 
 const mc = parseMcWorkbook(mcQuoteFixture());
@@ -415,5 +416,26 @@ describe("其他", () => {
     assert.equal(salesCell?.priceTax, null);
     assert.equal(salesCell?.priceNoTax, null);
     assert.equal(salesCell?.refPriceTax, 0.4);
+  });
+  test("官网内容发布敏感词检测：识别内部单号、成本系数与手机号并放行脱敏文案", () => {
+    const clean = detectPublishLeakRisks({
+      title: "三层网布热封胶带",
+      tag: "三层网布胶带",
+      summary: "分类：三层网布胶带 · 参考型号范围：MC-301至MC-319 · 计价形态：分切胶条",
+      body: "产品系列：三层网布热封胶带\n标准包装参考：100米/盘\n具体适用面料与压烫工艺窗口需通过来料实验验证确认。",
+    });
+    assert.deepEqual(clean, []);
+
+    const risky = detectPublishLeakRisks({
+      title: "SO-261208-01 复盘案例",
+      summary: "客户名称：极地户外，默认系数 1.25",
+      body: "该供应商进价较优惠，整幅 25 元/㎡，联系人张工 13800001234。",
+    });
+    assert.equal(risky.length, 5);
+    assert.deepEqual(
+      risky.map((r) => r.label),
+      ["内部业务单号", "成本/加价术语", "疑似手机号", "往来方/联系人称谓", "具体计价金额"],
+    );
+    assert.equal(risky.filter((r) => r.level === "high").length, 4);
   });
 });
