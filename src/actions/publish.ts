@@ -123,7 +123,7 @@ export async function savePublishedContent(id: number | null, formData: FormData
   }
   revalidateTag(PUBLIC_CONTENT_TAG);
   revalidatePath("/publish");
-  revalidatePath("/website");
+  revalidatePath("/website", "layout");
   revalidatePath("/website/products");
   goMsg("内容已保存");
 }
@@ -147,7 +147,7 @@ export async function setPublishStatus(id: number, status: "已发布" | "已下
   });
   revalidateTag(PUBLIC_CONTENT_TAG);
   revalidatePath("/publish");
-  revalidatePath("/website");
+  revalidatePath("/website", "layout");
   revalidatePath("/website/products");
   goMsg(status === "已发布" ? `已发布到官网：${updated.title}` : `已下架：${updated.title}`);
 }
@@ -158,7 +158,7 @@ export async function deletePublishedContent(id: number) {
   await recordAudit({ user: u, action: "publish.delete", entityType: "publish", entityId: id, summary: `删除官网内容：${doc.title}` });
   revalidateTag(PUBLIC_CONTENT_TAG);
   revalidatePath("/publish");
-  revalidatePath("/website");
+  revalidatePath("/website", "layout");
   revalidatePath("/website/products");
   goMsg("已删除内容");
 }

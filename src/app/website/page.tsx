@@ -1,255 +1,495 @@
-import { catalogPath, findPublicProduct, listPublicHighlights, productCategories } from "@/lib/publicCatalog";
 import Image from "next/image";
 import Link from "next/link";
 import { createInquiry } from "@/actions/inquiries";
 import { OUR_COMPANY } from "@/lib/company";
-import styles from "./website.module.css";
+import {
+  EVERGREEN_KNOWLEDGE,
+  catalogPath,
+  findPublicProduct,
+  knowledgePath,
+  listPublicHighlights,
+  productCategories,
+  productPath,
+} from "@/lib/publicCatalog";
+import { WebsiteHeader } from "@/components/website/WebsiteHeader";
+import { WebsiteFooter } from "@/components/website/WebsiteFooter";
+import { BuyerShortcuts } from "@/components/website/BuyerShortcuts";
+import { ApplicationSelector } from "@/components/website/ApplicationSelector";
+import { InquiryForm } from "@/components/website/InquiryForm";
+import {
+  LAB_COMPARISON_ROWS,
+  PROCESS_STEPS,
+  SUPPLY_CAPABILITIES,
+} from "@/components/website/data";
 
-const brandLogo = "/brand/yifanda-sealed-y.webp";
+export default async function WebsitePage({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    sent?: string;
+    error?: string;
+    product?: string;
+    reference?: string;
+    type?: string;
+  }>;
+}) {
+  const { sent, error, product, reference, type } = await searchParams;
 
-const VARIABLES = ["面料与涂层", "胶条体系", "温度", "时间", "压力", "设备与速度"];
+  let inquiryProduct: Awaited<ReturnType<typeof findPublicProduct>> = null;
+  try {
+    inquiryProduct = product ? await findPublicProduct(product) : null;
+  } catch {
+    inquiryProduct = null;
+  }
 
-const SOLUTIONS = [
-  {
-    eyebrow: "开发选型",
-    title: "还不知道用哪种胶条",
-    text: "从面料结构、用途、洗涤要求和目标性能出发，先缩小材料范围，再用真实面料验证。",
-    action: "提交面料验证",
-    href: "#contact",
-  },
-  {
-    eyebrow: "样品与报价",
-    title: "已有型号或参考样",
-    text: "带上型号、规格、颜色、预计用量与交期，我们核对替代关系、包装和交付条件。",
-    action: "申请样品或报价",
-    href: "#contact",
-  },
-  {
-    eyebrow: "量产支持",
-    title: "实验通过，产线仍出问题",
-    text: "对比实验和现场的温度、时间、压力、设备及面料批次，找到差异，再安排验证。",
-    action: "提交现场问题",
-    href: "#contact",
-  },
-];
-
-const KNOWLEDGE = [
-  ["工艺参数", "温度、时间、压力为什么必须一起看？"],
-  ["异常排查", "起泡、渗胶、皱缩、剥离和漏水如何逐项定位？"],
-  ["测试方法", "耐静水压、水洗与剥离测试分别说明什么？"],
-];
-
-export default async function WebsitePage({ searchParams }: { searchParams: Promise<{ sent?: string; error?: string; product?: string; reference?: string }> }) {
-  const { sent, error, product, reference } = await searchParams;
-  const inquiryProduct = product ? await findPublicProduct(product) : null;
-  // 官网仅消费经过审核的公开发布副本（PublishedContent，60s 缓存 + 发布即时失效），永不查询 CRM 核心业务表；异常时优雅降级到默认静态介绍
-  let published: { id: number; kind: string; title: string; tag: string | null; summary: string }[] = [];
+  // 官网仅消费经过审核的公开发布副本（PublishedContent，60s 缓存 + 发布即时失效），永不查询 CRM 核心业务表
+  let published: {
+    id: number;
+    slug: string;
+    kind: string;
+    title: string;
+    tag: string | null;
+    summary: string;
+  }[] = [];
   try {
     published = await listPublicHighlights();
   } catch {
     published = [];
   }
-  const pubKnowledgeAndCases = published.filter((x) => x.kind === "case" || x.kind === "knowledge");
-  const knowledgeCards: [string, string, string][] = pubKnowledgeAndCases.length
-    ? pubKnowledgeAndCases.map((k) => [k.tag || (k.kind === "case" ? "脱敏案例" : "胶条知识"), k.title, k.summary])
-    : KNOWLEDGE.map(([tag, title]) => [tag, title, "正在整理 · 欢迎带着具体面料和问题交流"]);
+
+  const pubKnowledgeAndCases = published.filter(
+    (x) => x.kind === "case" || x.kind === "knowledge",
+  );
+  const knowledgeCards = pubKnowledgeAndCases.length
+    ? pubKnowledgeAndCases.map((k) => ({
+        slug: k.slug,
+        tag: k.tag || (k.kind === "case" ? "脱敏案例" : "胶条知识"),
+        title: k.title,
+        summary: k.summary,
+        href: knowledgePath(k.slug),
+      }))
+    : EVERGREEN_KNOWLEDGE.map((item) => ({
+        slug: item.slug,
+        tag: item.tag,
+        title: item.title,
+        summary: item.summary,
+        href: knowledgePath(item.slug),
+      }));
+
   return (
-    <div className={styles.siteShell}>
-      <a className={styles.skipLink} href="#main">跳到主要内容</a>
-      <header className={styles.header}>
-        <div className={styles.headerInner}>
-          <a href="#top" className={styles.brand} aria-label="衣凡达官网首页">
-            <Image src={brandLogo} alt="" width={600} height={182} sizes="(max-width: 760px) 134px, 168px" priority />
-          </a>
-          <nav className={styles.nav} aria-label="官网导航">
-            <a href="#solutions">解决方案</a>
-            <a href="#lab">实验验证</a>
-            <a href="#products">产品体系</a>
-            <a href="#knowledge">胶条知识</a>
-          </nav>
-          <div className={styles.headerActions}>
-            <Link href="/login" className={styles.systemLink}>进入业务系统</Link>
-            <a href="#contact" className={styles.primaryButton}>提交需求</a>
-          </div>
-        </div>
-      </header>
+    <div className="min-h-screen flex flex-col bg-[#F7F9FB] text-[#0F172A]">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:text-[#12304A] focus:font-bold focus:shadow-lg"
+      >
+        跳到主要内容
+      </a>
 
-      <main id="main">
-        <section className={styles.hero} id="top">
-          <div className={styles.heroGrid}>
-            <div className={styles.heroCopy}>
-              <p className={styles.kicker}>服装胶接与防水压胶解决方案</p>
-              <h1>让每一道缝，<br /><span>都经得住风雨。</span></h1>
-              <p className={styles.heroText}>衣凡达为户外服装企业提供热熔胶条、防水压胶条的材料选型、实验验证、工艺适配与稳定交付。</p>
-              <div className={styles.heroActions}>
-                <a href="#contact" className={styles.primaryButton}>提交测试需求</a>
-                <a href="#solutions" className={styles.secondaryButton}>按应用找方案</a>
+      <WebsiteHeader />
+
+      <main id="main" className="flex-1">
+        {/* Hero 首屏：暗调工业实景 + 直达采购与技术选型入口 */}
+        <section
+          id="top"
+          className="relative overflow-hidden bg-[#0B1E30] text-white"
+        >
+          <div className="absolute inset-0 pointer-events-none">
+            <Image
+              src="/brand/hero-seam-lab.webp"
+              alt=""
+              fill
+              priority
+              sizes="100vw"
+              className="object-cover object-center opacity-55"
+            />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#081624] via-[#0B1E30]/90 to-[#0B1E30]/45" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#081624] via-transparent to-[#081624]/60" />
+          </div>
+
+          <div className="relative mx-auto max-w-[1200px] px-4 sm:px-6 lg:px-8 pt-12 pb-14 sm:pt-16 sm:pb-18 lg:pt-20 lg:pb-20 space-y-12">
+            <div className="max-w-3xl space-y-5">
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#65D3CF]/35 bg-[#00A6A6]/15 px-3.5 py-1 text-[12px] font-mono tracking-wider text-[#8CE0DD]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#00A6A6]" aria-hidden="true" />
+                服装热熔粘接与防水压胶工程支持
               </div>
-              <p className={styles.heroNote}>不先承诺一个“万能型号”。先把面料、结构与生产条件说清楚。</p>
+
+              <h1 className="text-[26px] sm:text-[40px] lg:text-[46px] font-bold tracking-tight leading-[1.2] text-white">
+                <span className="block">让每一道拼缝与无痕贴合，</span>
+                <span className="text-[#65D3CF] block whitespace-nowrap">都经得住实测。</span>
+              </h1>
+
+              <p className="text-[16px] sm:text-[17.5px] leading-relaxed text-[#DCE5EB] max-w-xl">
+                衣凡达为户外功能服与成衣工厂提供防水压胶条、TPU 装饰膜与无痕热熔胶膜的材料匹配、来料试压记录与产线稳定交付。不推单一“万能型号”，先把面料涂层、温压条件与检测标准对齐。
+              </p>
+
+              <div className="pt-1 flex flex-wrap items-center gap-3">
+                <a
+                  href="#applications"
+                  className="inline-flex items-center justify-center rounded-md bg-[#00A6A6] hover:bg-[#19B8B8] px-5 py-3 text-[14.5px] font-bold text-[#071726] shadow-sm transition-colors"
+                >
+                  按面料与部位选型 ↓
+                </a>
+                <Link
+                  href={catalogPath}
+                  className="inline-flex items-center justify-center rounded-md border border-white/25 bg-white/8 hover:bg-white/14 px-5 py-3 text-[14.5px] font-semibold text-white transition-colors"
+                >
+                  浏览公开产品体系
+                </Link>
+                <a
+                  href="#contact"
+                  className="inline-flex items-center px-2 py-2 text-[14px] font-medium text-[#8CE0DD] hover:text-white transition-colors"
+                >
+                  直接提交测试需求 →
+                </a>
+              </div>
             </div>
 
-            <div className={styles.seamStage} aria-label="两层面料由防水胶条密封的示意图">
-              <div className={styles.stageLabel}><span>SEAM LAB</span><b>材料 × 工艺 × 验证</b></div>
-              <div className={styles.fabricTop}><i /></div>
-              <div className={styles.fabricBottom}><i /></div>
-              <div className={styles.seamTape} />
-              <div className={styles.parameterRail}>
-                <div><span>温度</span><b>按面料验证</b></div>
-                <div><span>时间</span><b>记录实际窗口</b></div>
-                <div><span>压力</span><b>与设备匹配</b></div>
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 text-[12px] font-mono uppercase tracking-[0.14em] text-[#9DB0C2]">
+                <span>DIRECT BUYER ENTRY · 选择当前推进节点</span>
+                <span className="hidden sm:inline text-[#65D3CF]">点击自动填入下方需求表单</span>
               </div>
-              <div className={styles.stageCaption}>一道可靠的接缝，来自一组被验证过的条件。</div>
+              <BuyerShortcuts />
             </div>
           </div>
         </section>
 
-        <section className={styles.variableBand} aria-label="影响胶接结果的六个变量">
-          <div className={styles.sectionInner}>
-            <p>胶接结果不是由单一型号决定</p>
-            <div>{VARIABLES.map((item) => <span key={item}>{item}</span>)}</div>
-          </div>
-        </section>
-
-        <section className={styles.section} id="solutions">
-          <div className={styles.sectionInner}>
-            <div className={styles.sectionHeading}>
-              <div><p className={styles.kicker}>从真实问题出发</p><h2>你现在卡在哪一步？</h2></div>
-              <p>不同阶段需要的不是同一张产品表。选择最接近的情况，我们从那里开始。</p>
-            </div>
-            <div className={styles.solutionGrid}>
-              {SOLUTIONS.map((item) => (
-                <article className={styles.solutionCard} key={item.title}>
-                  <span>{item.eyebrow}</span><h3>{item.title}</h3><p>{item.text}</p><a href={item.href}>{item.action}</a>
-                </article>
+        {/* 能力与交付标尺带 */}
+        <section
+          aria-label="衣凡达工程与供应能力"
+          className="bg-[#081624] text-white border-y border-white/10"
+        >
+          <div className="mx-auto max-w-[1200px] px-4 sm:px-6 lg:px-8">
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/10">
+              {SUPPLY_CAPABILITIES.map((cap) => (
+                <div key={cap.label} className="py-5 sm:px-5 first:sm:pl-0 last:sm:pr-0 space-y-1">
+                  <div className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#65D3CF]">
+                    {cap.label}
+                  </div>
+                  <div className="text-[18px] font-bold text-white tracking-tight">
+                    {cap.value}
+                  </div>
+                  <p className="text-[12.5px] leading-relaxed text-[#9DB0C2]">{cap.note}</p>
+                </div>
               ))}
             </div>
           </div>
         </section>
 
-        <section className={styles.processSection} id="lab">
-          <div className={styles.sectionInner}>
-            <div className={styles.sectionHeadingLight}>
-              <div><p className={styles.kicker}>从面料到量产</p><h2>先验证，再上产线。</h2></div>
-              <p>每一步都留下依据，后续订单、批次和生产问题才能真正追溯。</p>
+        {/* 提前的交互式面料与结构选型向导 */}
+        <section id="applications" className="py-14 sm:py-18 lg:py-20 bg-[#F7F9FB]">
+          <div className="mx-auto max-w-[1200px] px-4 sm:px-6 lg:px-8 space-y-8">
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+              <div className="space-y-2 max-w-2xl">
+                <span className="font-mono text-[12px] uppercase tracking-[0.16em] text-[#087F7D] font-semibold">
+                  APPLICATION MATRIX · 按部位与工况初筛
+                </span>
+                <h2 className="text-[26px] sm:text-[32px] font-bold tracking-tight text-[#0F172A]">
+                  先看成衣结构，再锁定候选胶系
+                </h2>
+              </div>
+              <p className="text-[14.5px] leading-relaxed text-[#526472] max-w-md">
+                同一种面布在硬壳接缝、弹性区与无痕门襟上的选胶逻辑完全不同。点击下方工况快速对齐候选方向。
+              </p>
             </div>
-            <ol className={styles.processList}>
-              <li><b>接收需求</b><span>面料、结构、性能目标与生产条件</span></li>
-              <li><b>材料匹配</b><span>筛选胶条体系、规格与候选工艺</span></li>
-              <li><b>实验验证</b><span>记录温度、时间、压力、设备与结果</span></li>
-              <li><b>方案确认</b><span>把已验证条件变成可引用的确认方案</span></li>
-              <li><b>交付支持</b><span>订单、批次、交期、签收与现场问题跟进</span></li>
-            </ol>
 
-            <div className={styles.labPanel}>
-              <div className={styles.labRecord}>
-                <div className={styles.labRecordHead}><span>验证记录结构示例</span><b>EX · SAMPLE</b></div>
-                <dl>
-                  <div><dt>面料</dt><dd>按客户来料记录</dd></div>
-                  <div><dt>胶条</dt><dd>型号 · 厚度 · 宽度 · 颜色</dd></div>
-                  <div><dt>工艺</dt><dd>温度 · 时间 · 压力 · 设备</dd></div>
-                  <div><dt>测试</dt><dd>客户标准 · 结果 · 判定</dd></div>
-                </dl>
-                <p>示例只展示记录结构，不代表任何特定产品的承诺参数。</p>
-              </div>
-              <div className={styles.labStatement}>
-                <p>实验不是一句“测过了”。</p>
-                <h3>知道什么条件下通过，才能知道现场为什么不同。</h3>
-                <ul><li>面料与涂层是否同一批次</li><li>设备、速度与压力是否发生变化</li><li>测试方法和判定值是否一致</li></ul>
-              </div>
-            </div>
+            <ApplicationSelector />
           </div>
         </section>
 
-        <section className={styles.section} id="products">
-          <div className={styles.sectionInner}>
-            <div className={styles.sectionHeading}>
-              <h2>按需求找产品</h2>
-              <Link href={catalogPath}>浏览全部产品 →</Link>
+        {/* 均衡 3 列产品矩阵：严格对应 3 大公开类别，消除 4 列缺角 */}
+        <section id="products" className="py-14 sm:py-18 lg:py-20 bg-white border-y border-[#DCE5EB]">
+          <div className="mx-auto max-w-[1200px] px-4 sm:px-6 lg:px-8 space-y-8">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div className="space-y-2 max-w-2xl">
+                <span className="font-mono text-[12px] uppercase tracking-[0.16em] text-[#087F7D] font-semibold">
+                  CORE MATERIAL SYSTEMS
+                </span>
+                <h2 className="text-[26px] sm:text-[32px] font-bold tracking-tight text-[#0F172A]">
+                  三大核心产品体系与典型应用
+                </h2>
+              </div>
+              <Link
+                href={catalogPath}
+                className="inline-flex items-center justify-center rounded-md border border-[#12304A] px-4 py-2 text-[14px] font-semibold text-[#12304A] hover:bg-[#12304A] hover:text-white transition-colors shrink-0"
+              >
+                浏览全部公开产品 →
+              </Link>
             </div>
-            <div className={styles.productGrid}>
+
+            <div className="grid gap-6 md:grid-cols-3">
               {productCategories.map((item) => (
-                <article key={item.key}>
-                  <p className={styles.kicker}>{item.name}</p>
-                  <h3>{item.purpose}</h3>
-                  <p>{item.summary}</p>
-                  <Link href={`${catalogPath}?category=${item.key}`}>查看{item.name} →</Link>
+                <article
+                  key={item.key}
+                  className="group flex flex-col rounded-xl border border-[#DCE5EB] hover:border-[#00A6A6] bg-[#F7F9FB]/55 hover:bg-white shadow-sm hover:shadow-md overflow-hidden transition-all"
+                >
+                  <Link
+                    href={productPath(item.featuredSlug)}
+                    className="relative aspect-[4/3] w-full overflow-hidden bg-[#EEF4F7] border-b border-[#DCE5EB] block"
+                  >
+                    <Image
+                      src={`/brand/products/${item.featuredSlug}-product.webp`}
+                      alt={`${item.name} 代表产品实景`}
+                      fill
+                      sizes="(max-width: 768px) 100vw, 33vw"
+                      className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                  </Link>
+
+                  <div className="flex-1 p-6 flex flex-col justify-between gap-5">
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center rounded bg-[#E6F6F6] px-2.5 py-0.5 text-[12px] font-semibold text-[#087F7D]">
+                          {item.name}
+                        </span>
+                        <span className="font-mono text-[11px] text-[#526472]">
+                          {item.key}
+                        </span>
+                      </div>
+
+                      <h3 className="text-[19px] font-bold text-[#0F172A] leading-snug">
+                        {item.purpose}
+                      </h3>
+
+                      <p className="text-[14px] leading-relaxed text-[#526472]">
+                        {item.summary}
+                      </p>
+
+                      <p className="font-mono text-[12px] text-[#12304A] bg-white rounded border border-[#DCE5EB] px-3 py-1.5">
+                        {item.supplyFormat}
+                      </p>
+                    </div>
+
+                    <div className="pt-3 border-t border-[#DCE5EB] flex items-center justify-between gap-3">
+                      <Link
+                        href={productPath(item.featuredSlug)}
+                        className="text-[14px] font-bold text-[#087F7D] hover:text-[#12304A] transition-colors"
+                      >
+                        看代表档案 →
+                      </Link>
+                      <Link
+                        href={`${catalogPath}?category=${item.key}`}
+                        className="text-[13px] font-medium text-[#526472] hover:text-[#0F172A]"
+                      >
+                        筛选{item.name}
+                      </Link>
+                    </div>
+                  </div>
                 </article>
               ))}
             </div>
           </div>
         </section>
 
-        <section className={styles.deliverySection}>
-          <div className={styles.sectionInner}>
-            <div className={styles.deliveryCopy}>
-              <p className={styles.kicker}>系统化交付</p>
-              <h2>不是发出胶条就结束。</h2>
-              <p>实验方案、型号确认、采购、批次、分批发货、签收与生产问题，在同一条业务链上持续跟进。</p>
-              <Link href="/login" className={styles.secondaryButtonLight}>进入业务系统</Link>
-            </div>
-            <div className={styles.tracePanel}>
-              <div><span>实验</span><b>条件与结果</b></div><i />
-              <div><span>方案</span><b>客户确认</b></div><i />
-              <div><span>订单</span><b>采购与交期</b></div><i />
-              <div><span>现场</span><b>问题与验证</b></div>
-            </div>
-          </div>
-        </section>
-
-        <section className={styles.knowledgeSection} id="knowledge">
-          <div className={styles.sectionInner}>
-            <div className={styles.sectionHeading}>
-              <div><p className={styles.kicker}>胶条业务知识</p><h2>把经验变成可以复用的判断。</h2></div>
-              <p>知识内容将逐步从真实实验和问题闭环中整理，公开前完成脱敏与复核。</p>
-            </div>
-            <div className={styles.knowledgeGrid}>
-              {knowledgeCards.map(([tag, title, desc], i) => <article key={`${tag}-${i}`}><span>{tag}</span><h3>{title}</h3><p>{desc}</p></article>)}
-            </div>
-          </div>
-        </section>
-
-        <section className={styles.contactSection} id="contact">
-          <div className={styles.sectionInner}>
-            <div className={styles.contactIntro}>
-              <p className={styles.kicker}>开始一次验证</p>
-              <h2>把面料、要求和现场条件告诉我们。</h2>
-              <p>我们先判断需要补充什么信息，以及应该从选型、实验还是异常排查开始。</p>
-              <div className={styles.contactChecklist}><span>建议准备</span><ul><li>面料结构与用途</li><li>目标性能与测试要求</li><li>已有型号或参考样</li><li>现有工艺参数与问题照片</li></ul></div>
-            </div>
-            <form action={createInquiry} className={styles.inquiryForm}>
-              {sent === "1" && <div className={styles.successMessage} role="status"><b>需求已记录。</b><span>{reference ? `线索编号：${reference}` : "我们会通过您留下的联系方式跟进。"}</span></div>}
-              {error && <div className={styles.errorMessage} role="alert">{error === "rate" ? "提交过于频繁，请稍后再试。" : error === "product" ? "该产品暂不可询样，您仍可提交通用需求。" : "请填写需求类型、公司、联系人、电话和需求说明。"}</div>}
-              <div className={styles.honeypot} aria-hidden="true"><label>网站<input name="website" tabIndex={-1} autoComplete="off" /></label></div>
-              {inquiryProduct && <>
-                <input type="hidden" name="productSlug" value={inquiryProduct.slug} />
-                <p>咨询产品：<b>{inquiryProduct.title}</b></p>
-              </>}
-              <div className={styles.formGrid}>
-                <label>需求类型<select name="type" required defaultValue={inquiryProduct ? "申请样品" : ""}><option value="" disabled>请选择</option><option>材料选型</option><option>申请样品</option><option>询价</option><option>面料测试</option><option>生产问题</option></select></label>
-                <label>公司名称<input name="company" required maxLength={100} placeholder="您的公司或工厂" /></label>
-                <label>联系人<input name="contact" required maxLength={50} placeholder="怎么称呼您" /></label>
-                <label>联系电话<input name="phone" required maxLength={30} inputMode="tel" placeholder="手机或座机" /></label>
-                <label>邮箱（选填）<input name="email" type="email" maxLength={120} placeholder="用于接收资料" /></label>
-                <label>现有型号（选填）<input name="existingModel" maxLength={100} placeholder="如已有型号或参考样" /></label>
-                <label className={styles.fullField}>面料信息（选填）<input name="fabric" maxLength={300} placeholder="面料成分、涂层/膜、克重、批次等" /></label>
-                <label className={styles.fullField}>应用场景（选填）<input name="useCase" maxLength={300} placeholder="冲锋衣、滑雪服、雨衣、无缝贴合等" /></label>
-                <label className={styles.fullField}>现有工艺（选填）<input name="processInfo" maxLength={500} placeholder="设备、温度、时间/速度、压力" /></label>
-                <label className={styles.fullField}>需求说明<textarea name="requirements" required maxLength={2000} rows={5} placeholder="希望达到什么效果？目前遇到了什么问题？" /></label>
+        {/* 实验验证与可追溯交付架构 */}
+        <section id="lab" className="py-14 sm:py-18 lg:py-20 bg-[#0B1E30] text-white">
+          <div className="mx-auto max-w-[1200px] px-4 sm:px-6 lg:px-8 space-y-12">
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+              <div className="space-y-2 max-w-2xl">
+                <span className="font-mono text-[12px] uppercase tracking-[0.16em] text-[#65D3CF] font-semibold">
+                  LAB TO PRODUCTION · 先验证，再上产线
+                </span>
+                <h2 className="text-[26px] sm:text-[32px] font-bold tracking-tight">
+                  把“好像能粘”变成可复现的工艺条件档案
+                </h2>
               </div>
-              <button className={styles.submitButton}>提交需求</button>
-              <p className={styles.formNote}>暂不支持在线上传附件；提交后由业务人员跟进。</p>
-            </form>
+              <p className="text-[14.5px] leading-relaxed text-[#CBD7E0] max-w-md">
+                每一步试样结果都与面料涂层、机台参数及订单批次相互对照，产线出现波动时可迅速回查源头差异。
+              </p>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-5">
+              {PROCESS_STEPS.map((step) => (
+                <div
+                  key={step.step}
+                  className="rounded-xl border border-white/12 bg-white/[0.04] p-4 sm:p-5 space-y-2"
+                >
+                  <span className="font-mono text-[12px] font-bold text-[#65D3CF]">
+                    STEP {step.step}
+                  </span>
+                  <h3 className="text-[15.5px] font-bold text-white">{step.title}</h3>
+                  <p className="text-[13px] leading-relaxed text-[#CBD7E0]">{step.detail}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid gap-8 lg:grid-cols-[1.05fr_1.2fr] items-stretch">
+              <div className="rounded-xl border border-[#65D3CF]/30 bg-[#12304A]/70 p-6 flex flex-col justify-between space-y-5">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2 border-b border-white/15 pb-3">
+                    <span className="text-[14px] font-bold text-white">
+                      实验室试压建档口径示例
+                    </span>
+                    <span className="font-mono text-[11px] uppercase tracking-wider rounded bg-[#00A6A6]/20 px-2 py-0.5 text-[#65D3CF]">
+                      EX RECORD SPEC
+                    </span>
+                  </div>
+                  <dl className="grid sm:grid-cols-2 gap-3 text-[13.5px]">
+                    <div className="rounded-lg bg-[#081624]/60 border border-white/10 p-3.5">
+                      <dt className="font-mono text-[11px] uppercase tracking-wider text-[#65D3CF]">
+                        来料面料信息
+                      </dt>
+                      <dd className="mt-1 text-white font-medium">成分 · 涂层膜层 · 来料批次</dd>
+                    </div>
+                    <div className="rounded-lg bg-[#081624]/60 border border-white/10 p-3.5">
+                      <dt className="font-mono text-[11px] uppercase tracking-wider text-[#65D3CF]">
+                        候选胶条规格
+                      </dt>
+                      <dd className="mt-1 text-white font-medium">胶系型号 · 厚度 · 门幅宽</dd>
+                    </div>
+                    <div className="rounded-lg bg-[#081624]/60 border border-white/10 p-3.5">
+                      <dt className="font-mono text-[11px] uppercase tracking-wider text-[#65D3CF]">
+                        机台工艺窗口
+                      </dt>
+                      <dd className="mt-1 text-white font-medium">热风温度 · 车速/时间 · 压力</dd>
+                    </div>
+                    <div className="rounded-lg bg-[#081624]/60 border border-white/10 p-3.5">
+                      <dt className="font-mono text-[11px] uppercase tracking-wider text-[#65D3CF]">
+                        测试验证结论
+                      </dt>
+                      <dd className="mt-1 text-white font-medium">客户水洗/水压标准 · 判定</dd>
+                    </div>
+                  </dl>
+                </div>
+                <p className="text-[12.5px] text-[#9DB0C2]">
+                  注：示例用于展示实验记录的数据完整性口径，具体温/速/压以客户大货面料实际试压记录为准。
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-white/15 bg-white/[0.04] overflow-hidden flex flex-col justify-between">
+                <div className="px-6 py-4 border-b border-white/12 flex items-center justify-between gap-2">
+                  <h3 className="text-[16px] font-bold text-white">
+                    为什么严谨品牌拒绝“只问单价或只看口头参数”？
+                  </h3>
+                  <Link
+                    href="/login"
+                    className="font-mono text-[12px] text-[#65D3CF] hover:underline shrink-0"
+                  >
+                    业务工作台 →
+                  </Link>
+                </div>
+                <div className="divide-y divide-white/10 flex-1">
+                  {LAB_COMPARISON_ROWS.map((row) => (
+                    <div key={row.dimension} className="p-5 grid sm:grid-cols-[110px_1fr] gap-3">
+                      <div className="font-mono text-[12px] font-semibold text-[#65D3CF]">
+                        {row.dimension}
+                      </div>
+                      <div className="space-y-1.5 text-[13.5px]">
+                        <p className="text-[#9DB0C2]">
+                          <span className="text-[#F26A3D] font-semibold">传统盲配：</span>
+                          {row.traditional}
+                        </p>
+                        <p className="text-white">
+                          <span className="text-[#65D3CF] font-semibold">衣凡达流程：</span>
+                          {row.yifanda}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 可点击全文阅读的工程笔记与脱敏案例 */}
+        <section id="knowledge" className="py-14 sm:py-18 lg:py-20 bg-[#F7F9FB]">
+          <div className="mx-auto max-w-[1200px] px-4 sm:px-6 lg:px-8 space-y-8">
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+              <div className="space-y-2 max-w-2xl">
+                <span className="font-mono text-[12px] uppercase tracking-[0.16em] text-[#087F7D] font-semibold">
+                  ENGINEERING NOTES & CASES
+                </span>
+                <h2 className="text-[26px] sm:text-[32px] font-bold tracking-tight text-[#0F172A]">
+                  胶条工程笔记与脱敏问题闭环
+                </h2>
+              </div>
+              <p className="text-[14px] leading-relaxed text-[#526472] max-w-md">
+                点击任意主题阅读实操分析。由真实实验及产线异常处理经严格脱敏与复核后公开。
+              </p>
+            </div>
+
+            <div className="grid gap-6 md:grid-cols-3">
+              {knowledgeCards.map((item) => (
+                <Link
+                  key={item.slug}
+                  href={item.href}
+                  className="group flex flex-col justify-between rounded-xl border border-[#DCE5EB] hover:border-[#00A6A6] bg-white shadow-sm hover:shadow-md p-6 transition-all gap-4"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center rounded bg-[#EEF4F7] px-2.5 py-0.5 text-[12px] font-semibold text-[#12304A]">
+                        {item.tag}
+                      </span>
+                      <span className="font-mono text-[11px] text-[#7D93A8]">READ GUIDE</span>
+                    </div>
+                    <h3 className="text-[18px] font-bold text-[#0F172A] group-hover:text-[#087F7D] transition-colors leading-snug">
+                      {item.title}
+                    </h3>
+                    <p className="text-[13.5px] leading-relaxed text-[#526472]">
+                      {item.summary}
+                    </p>
+                  </div>
+                  <div className="pt-3 border-t border-[#EEF4F7] text-[13.5px] font-semibold text-[#087F7D] flex items-center justify-between">
+                    <span>阅读工程要点</span>
+                    <span className="transition-transform group-hover:translate-x-1">→</span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 渐进式防丢输入验证/申样建档区 */}
+        <section id="contact" className="py-14 sm:py-18 lg:py-20 bg-[#EEF4F7] border-t border-[#DCE5EB]">
+          <div className="mx-auto max-w-[1200px] px-4 sm:px-6 lg:px-8 grid gap-10 lg:grid-cols-[1fr_1.35fr] items-start">
+            <div className="space-y-6 lg:sticky lg:top-24">
+              <div className="space-y-2.5">
+                <span className="font-mono text-[12px] uppercase tracking-[0.16em] text-[#087F7D] font-semibold">
+                  START VALIDATION & SAMPLING
+                </span>
+                <h2 className="text-[28px] sm:text-[34px] font-bold tracking-tight text-[#0F172A] leading-tight">
+                  把面料要求与产线情况告诉我们。
+                </h2>
+                <p className="text-[15px] leading-relaxed text-[#334155]">
+                  可以先提交核心联系信息与简单说明，系统将生成线索编号并由跟单/技术直接对接寄样细节；如手边已有温压与布料资料，可展开选填区一并提交以加速配型。
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-[#CBD7E0] bg-white p-5 space-y-3">
+                <div className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#087F7D] font-semibold">
+                  RECOMMENDED PREP · 对接提效建议
+                </div>
+                <ul className="space-y-2.5 text-[13.5px] text-[#334155]">
+                  <li className="flex items-start gap-2.5">
+                    <span className="mt-1 h-2 w-2 rounded-full bg-[#00A6A6] shrink-0" />
+                    <span>面料成分、底布/膜层工艺及是否含 DWR 防泼水整理</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <span className="mt-1 h-2 w-2 rounded-full bg-[#00A6A6] shrink-0" />
+                    <span>成衣验证指标（静水压、水洗温度循环、剥离力要求）</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <span className="mt-1 h-2 w-2 rounded-full bg-[#00A6A6] shrink-0" />
+                    <span>现有参考型号/宽度厚度，或产线机器目前异常点</span>
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            <InquiryForm
+              action={createInquiry}
+              product={inquiryProduct}
+              initialType={type}
+              sent={sent}
+              error={error}
+              reference={reference}
+            />
           </div>
         </section>
       </main>
 
-      <footer className={styles.footer}>
-        <div className={styles.sectionInner}>
-          <Image className={styles.footerBrand} src={brandLogo} alt="衣凡达 YIFANDA · SEAM SOLUTIONS" width={600} height={182} sizes="168px" />
-          <p>{OUR_COMPANY} · 服装胶接与防水压胶解决方案伙伴</p>
-          <div><a href="#solutions">解决方案</a><a href="#lab">实验验证</a><a href="#contact">提交需求</a><Link href="/login">业务系统</Link></div>
-        </div>
-      </footer>
+      <WebsiteFooter companyName={OUR_COMPANY} />
     </div>
   );
 }
