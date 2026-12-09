@@ -1,0 +1,361 @@
+/* ============================================================================
+ * 衣凡达（YIFANDA | SEAM SOLUTIONS）公开品牌官网专属样式基座
+ * 作用范围：严格限定于 /website/** 路由（通过 WebsiteLayout 挂载 .websiteRoot）
+ * 严禁影响内部 CRM 工作台（/(main)/**）与 E2E 测试选择器
+ * ============================================================================ */
+
+.websiteRoot {
+  /* 中文字体栈显式优先；英文型号、编码与工艺数值调用 var(--font-mono) */
+  --ws-font-sans: "PingFang SC", "HarmonyOS Sans SC", "Source Han Sans SC", "Microsoft YaHei",
+    var(--font-ibm-plex-sans), -apple-system, BlinkMacSystemFont, sans-serif;
+  --ws-font-mono: var(--font-mono);
+
+  /* 深蓝黑可读性色阶（杜绝纯黑 #000000 与轻细字体发虚） */
+  --ws-dark-bg: #0B1220;
+  --ws-dark-surface: #0F172A;
+  --ws-dark-card: rgba(15, 23, 42, 0.86);
+  --ws-dark-card-soft: rgba(255, 255, 255, 0.045);
+  --ws-dark-border: rgba(148, 163, 184, 0.2);
+  --ws-dark-heading: #F8FAFC;
+  --ws-dark-body: #CBD5E1;
+  --ws-dark-body-bright: rgba(241, 245, 249, 0.88);
+  --ws-dark-meta: #94A3B8;
+
+  /* 浅色工程画布色阶 */
+  --ws-light-bg: #F7F9FB;
+  --ws-light-surface: #FFFFFF;
+  --ws-light-ice: #EEF4F7;
+  --ws-light-border: #DCE5EB;
+  --ws-light-heading: #0F172A;
+  --ws-light-body: #334155;
+  --ws-light-muted: #526472;
+
+  /* 品牌交互强调色：高山青 + 热压警示橙（仅用于参数/对比标定） */
+  --ws-teal: #00A6A6;
+  --ws-teal-hover: #14B8B8;
+  --ws-teal-dark: #087F7D;
+  --ws-teal-mint: #65D3CF;
+  --ws-heat-orange: #F26A3D;
+
+  font-family: var(--ws-font-sans);
+  font-weight: 400;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-variant-numeric: tabular-nums;
+}
+
+.websiteRoot :where(a, button, input, select, textarea, summary):focus-visible {
+  outline: 3px solid rgba(0, 166, 166, 0.45);
+  outline-offset: 2px;
+}
+
+.websiteRoot :where(code, kbd, pre) {
+  font-family: var(--ws-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ----------------------------------------------------------------------------
+ * 深色背景中文可读性基座（#0B1220 / #0F172A）：
+ * 1. 全局禁用 font-weight: 300；正文 400、元数据/标签 500、卡片标题 600
+ * 2. H1/H2 28px–36px / 1.3 / #F8FAFC；H3 16px–18px / 600 / #F8FAFC
+ * 3. 正文与卡片描述 14px–15px / 1.7 / 0.02em / #CBD5E1（高通透浅灰白）
+ * ---------------------------------------------------------------------------- */
+@layer base {
+  .websiteDark {
+    background-color: var(--ws-dark-bg);
+    color: var(--ws-dark-body-bright);
+    font-family: var(--ws-font-sans);
+    font-weight: 400;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .websiteDark :where(h1, h2) {
+    color: var(--ws-dark-heading);
+    line-height: 1.3;
+    font-weight: 700;
+  }
+
+  .websiteDark :where(h3) {
+    color: var(--ws-dark-heading);
+    font-size: clamp(16px, 1.35vw, 18px);
+    line-height: 1.45;
+    font-weight: 600;
+  }
+
+  .websiteDark :where(p, li, dd) {
+    color: var(--ws-dark-body-bright);
+    font-size: 14.5px;
+    line-height: 1.7;
+    letter-spacing: 0.02em;
+    font-weight: 400;
+  }
+
+  .websiteDark :where(dt) {
+    font-weight: 500;
+  }
+
+  .websiteDark :where(ul:not([class*="gap-"]) > li:not(:last-child)) {
+    margin-block-end: 8px;
+  }
+}
+
+/* 深色板块语义排版类：用于需要显式锁定阶梯与呼吸感的区块 */
+.darkSurface {
+  background-color: var(--ws-dark-bg);
+  color: var(--ws-dark-body-bright);
+}
+
+.darkSurfaceElevated {
+  background-color: var(--ws-dark-surface);
+  color: var(--ws-dark-body-bright);
+}
+
+.darkSectionTitle {
+  color: var(--ws-dark-heading);
+  font-size: clamp(28px, 3vw, 34px);
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.darkHeroTitle {
+  color: var(--ws-dark-heading);
+  font-size: clamp(30px, 4vw, 44px);
+  line-height: 1.24;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.darkCardTitle {
+  color: var(--ws-dark-heading);
+  font-size: clamp(16px, 1.35vw, 18px);
+  line-height: 1.45;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.darkBodyCopy {
+  color: var(--ws-dark-body-bright);
+  font-size: 14.5px;
+  line-height: 1.7;
+  letter-spacing: 0.02em;
+  font-weight: 400;
+}
+
+.darkLeadCopy {
+  color: var(--ws-dark-body-bright);
+  font-size: 15px;
+  line-height: 1.7;
+  letter-spacing: 0.02em;
+  font-weight: 400;
+}
+
+.darkMetaLabel {
+  font-family: var(--ws-font-mono);
+  font-weight: 500;
+  letter-spacing: 0.1em;
+}
+
+.darkComparisonStack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 顶部公共导航：文字锐度与底部高山青激活指示条 */
+.navHeader {
+  background-color: rgba(11, 18, 32, 0.96);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.navLink {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 14px;
+  font-size: 14.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: #CBD5E1;
+  white-space: nowrap;
+  transition: color 150ms ease;
+}
+
+.navLink:hover {
+  color: #F8FAFC;
+}
+
+.navLinkActive {
+  color: #F8FAFC;
+  font-weight: 600;
+}
+
+.navLinkActive::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background-color: var(--ws-teal-mint);
+}
+
+/* 全站统一底部行动号召栏（Global Lab CTA Strip） */
+.globalCtaStrip {
+  background: linear-gradient(180deg, #0F172A 0%, #0B1220 100%);
+  border-top: 1px solid rgba(0, 166, 166, 0.32);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+/* 实验室脱敏真实档案样卡（如 EX-2026-084） */
+.labArchiveCard {
+  background-color: var(--ws-dark-surface);
+  border: 1px solid rgba(101, 211, 207, 0.3);
+  border-radius: 12px;
+}
+
+.labParamGrid {
+  display: grid;
+  gap: 12px;
+}
+
+@media (min-width: 640px) {
+  .labParamGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.labMetricCell {
+  background-color: rgba(11, 18, 32, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 8px;
+  padding: 14px 16px;
+}
+
+/* ----------------------------------------------------------------------------
+ * 工程笔记长文排版系统（68ch–75ch 最佳阅读行长、15.5–16px 正文、1.8 行高）
+ * ---------------------------------------------------------------------------- */
+.articleProse {
+  max-width: 72ch;
+  font-size: 15.5px;
+  line-height: 1.8;
+  letter-spacing: 0.015em;
+  color: #1E293B;
+}
+
+@media (min-width: 640px) {
+  .articleProse {
+    font-size: 16px;
+  }
+}
+
+.articleProse p + p {
+  margin-top: 1.15em;
+}
+
+.articleProse ul {
+  margin-top: 0.9rem;
+  margin-bottom: 1.1rem;
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+
+.articleProse li + li {
+  margin-top: 0.45rem;
+}
+
+.articleProse h2 {
+  margin-top: 2.25rem;
+  margin-bottom: 0.9rem;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: #0F172A;
+}
+
+.articleProse section:first-child h2 {
+  margin-top: 0.5rem;
+}
+
+@media (min-width: 640px) {
+  .articleProse h2 {
+    font-size: 22px;
+  }
+}
+
+.calloutInfo {
+  border-left: 3px solid var(--ws-teal);
+  background-color: #F2F7FA;
+  border-radius: 0 8px 8px 0;
+  padding: 16px 20px;
+  color: #12304A;
+}
+
+.calloutWarn {
+  border-left: 3px solid var(--ws-heat-orange);
+  background-color: #FFF7F4;
+  border-radius: 0 8px 8px 0;
+  padding: 16px 20px;
+  color: #7C2D12;
+}
+
+/* ----------------------------------------------------------------------------
+ * 方案 E 动态图文与视频舞台动效（仅作用于 transform 与 opacity，遵守 reduced-motion）
+ * ---------------------------------------------------------------------------- */
+@keyframes heroKenBurns {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.06) translate3d(-1.2%, -0.8%, 0);
+  }
+  100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes thermalScanBeam {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(380%);
+  }
+}
+
+.mediaKenBurns {
+  animation: heroKenBurns 14s ease-in-out infinite;
+  will-change: transform;
+}
+
+.mediaThermalBeam {
+  animation: thermalScanBeam 3.4s linear infinite;
+  will-change: transform;
+}
+
+.mediaPaused {
+  animation-play-state: paused !important;
+}
+
+.draftingBackdrop {
+  background-color: #F7F9FB;
+  background-image:
+    linear-gradient(to right, rgba(18, 48, 74, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(18, 48, 74, 0.035) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mediaKenBurns,
+  .mediaThermalBeam {
+    animation: none !important;
+  }
+}
+

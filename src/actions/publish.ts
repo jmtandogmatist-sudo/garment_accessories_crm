@@ -9,8 +9,14 @@ import { parseId } from "@/lib/params";
 import { requireAdmin } from "@/lib/auth";
 import { recordAudit } from "@/lib/audit";
 import { PUBLIC_CONTENT_TAG, knowledgePath, productPath } from "@/lib/publicCatalog";
+import { encodePublishBodyWithCover } from "@/lib/publishFormat";
 
 const clean = (v: FormDataEntryValue | null, max = 4000) => String(v ?? "").trim().slice(0, max);
+const parseSortOrder = (v: FormDataEntryValue | null, fallback = 0) => {
+  const n = Number.parseInt(String(v ?? "").trim(), 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(-999, Math.min(9999, n));
+};
 const makeSlug = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(2).toString("hex")}`;
 const goMsg = (m: string) => redirect(`/publish?msg=${encodeURIComponent(m)}`);
 const goErr = (m: string) => redirect(`/publish?err=${encodeURIComponent(m)}`);
@@ -20,6 +26,8 @@ function revalidatePublicDoc(kind: string, slug: string) {
   revalidatePath("/publish");
   revalidatePath("/website", "layout");
   revalidatePath("/website/products");
+  revalidatePath("/website/knowledge");
+  revalidatePath("/sitemap.xml");
   if (kind === "product") revalidatePath(productPath(slug));
   else revalidatePath(knowledgePath(slug));
 }
@@ -34,8 +42,7 @@ export async function draftFromSeries(formData: FormData) {
 
   const summary = [
     s!.category ? `分类：${s!.category}` : "",
-    s!.modelRange ? `参考型号范围：${s!.modelRange}` : "",
-    `计价形态：${s!.pricingUnit === "平方米" ? "整幅胶膜/片材" : "分切胶条"}`,
+    `供货形态：${s!.pricingUnit === "平方米" ? "整幅胶膜 / 片材" : "分切卷装胶条"}`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -132,7 +139,9 @@ export async function savePublishedContent(id: number | null, formData: FormData
   const title = clean(formData.get("title"), 120);
   const tag = clean(formData.get("tag"), 40) || null;
   const summary = clean(formData.get("summary"), 300);
-  const body = clean(formData.get("body"), 4000);
+  const rawBody = clean(formData.get("body"), 3900);
+  const coverKey = clean(formData.get("coverKey"), 60);
+  const body = encodePublishBodyWithCover(rawBody, coverKey).slice(0, 4000);
   if (!["product", "case", "knowledge"].includes(kind) || !title || !summary) {
     goErr("请完整填写分类、标题与摘要");
   }
@@ -145,12 +154,15 @@ export async function savePublishedContent(id: number | null, formData: FormData
       await lockKeys(tx, `publish:${id}`);
       const existing = await tx.publishedContent.findUnique({
         where: { id },
-        select: { kind: true, slug: true },
+        select: { kind: true, slug: true, sort: true },
       });
       if (!existing) return null;
+      const sort = formData.has("sort")
+        ? parseSortOrder(formData.get("sort"), existing.sort)
+        : existing.sort;
       const updated = await tx.publishedContent.update({
         where: { id },
-        data: { kind, title, tag, summary, body },
+        data: { kind, title, tag, summary, body, sort },
         select: { kind: true, slug: true },
       });
       await recordAudit(
@@ -169,8 +181,19 @@ export async function savePublishedContent(id: number | null, formData: FormData
     prev = res!.existing;
     saved = res!.updated;
   } else {
+    const sort = parseSortOrder(formData.get("sort"), 0);
     const created = await db.publishedContent.create({
-      data: { kind, slug: makeSlug(kind), title, tag, summary, body, sourceType: "manual", status: "草稿" },
+      data: {
+        kind,
+        slug: makeSlug(kind),
+        title,
+        tag,
+        summary,
+        body,
+        sort,
+        sourceType: "manual",
+        status: "草稿",
+      },
       select: { id: true, kind: true, slug: true },
     });
     await recordAudit({

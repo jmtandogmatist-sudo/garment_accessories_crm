@@ -20,21 +20,31 @@ const clean = (value: FormDataEntryValue | null, max = 500) => String(value ?? "
 
 const INQUIRY_STATUSES = ["新线索", "已联系", "待寄样", "测试中", "已报价", "已转化", "已关闭"] as const;
 
+const SAFE_RETURN_PATH_RE = /^\/website(?:\/products\/[a-zA-Z0-9_-]+)?$/;
+
+function resolveInquiryReturnPath(raw: string): string {
+  if (!raw || raw.startsWith("//")) return "/website";
+  return SAFE_RETURN_PATH_RE.test(raw) ? raw : "/website";
+}
+
 export async function createInquiry(formData: FormData) {
+  const returnPath = resolveInquiryReturnPath(clean(formData.get("returnTo"), 200));
+
   // 蜜罐字段：机器人填了就静默结束，避免给出可探测信号。
-  if (clean(formData.get("website"), 100)) redirect("/website?sent=1#contact");
+  if (clean(formData.get("website"), 100)) redirect(`${returnPath}?sent=1#contact`);
 
   // 公开表单限流：单 IP 每 10 分钟最多提交 10 次
   const h = await headers();
   const ip = (h.get("x-forwarded-for") || h.get("x-real-ip") || "local").split(",")[0].trim();
   if (!checkRateLimit(`inquiry:${ip}`, 10, 10 * 60 * 1000).ok) {
-    redirect("/website?error=rate#contact");
+    redirect(`${returnPath}?error=rate#contact`);
   }
 
   const productSlug = clean(formData.get("productSlug"), 160);
   const product = productSlug ? await findPublicProduct(productSlug) : null;
   if (productSlug && !product) redirect("/website?error=product#contact");
-  const formContext = product ? `&product=${encodeURIComponent(product.slug)}` : "";
+  const formContext =
+    product && returnPath === "/website" ? `&product=${encodeURIComponent(product.slug)}` : "";
 
   const type = clean(formData.get("type"), 30);
   const company = clean(formData.get("company"), 100);
@@ -42,7 +52,7 @@ export async function createInquiry(formData: FormData) {
   const phone = clean(formData.get("phone"), 30);
   const requirements = clean(formData.get("requirements"), 2000);
   if (!type || !company || !contact || !phone || !requirements) {
-    redirect(`/website?error=missing${formContext}#contact`);
+    redirect(`${returnPath}?error=missing${formContext}#contact`);
   }
 
   const stamp = new Date().toISOString().replace(/[-:TZ.]/g, "").slice(2, 14);
@@ -64,7 +74,7 @@ export async function createInquiry(formData: FormData) {
       processInfo: clean(formData.get("processInfo"), 500) || null,
     },
   });
-  redirect(`/website?sent=1&reference=${encodeURIComponent(no)}#contact`);
+  redirect(`${returnPath}?sent=1&reference=${encodeURIComponent(no)}#contact`);
 }
 
 export async function updateInquiryStatus(id: number, formData: FormData) {

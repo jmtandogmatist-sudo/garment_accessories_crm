@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import styles from "./website.module.css";
 
 export const metadata: Metadata = {
   title: { absolute: "服装胶接与防水压胶解决方案｜衣凡达 YIFANDA" },
@@ -11,5 +12,5 @@ export const metadata: Metadata = {
 };
 
 export default function WebsiteLayout({ children }: { children: React.ReactNode }) {
-  return children;
+  return <div className={styles.websiteRoot}>{children}</div>;
 }

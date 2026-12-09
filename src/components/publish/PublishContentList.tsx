@@ -2,8 +2,13 @@
 
 import { Fragment, useState } from "react";
 import ConfirmButton from "@/components/ConfirmButton";
-import { deletePublishedContent, savePublishedContent, setPublishStatus } from "@/actions/publish";
+import {
+  deletePublishedContent,
+  savePublishedContent,
+  setPublishStatus,
+} from "@/actions/publish";
 import { detectPublishLeakRisks } from "@/lib/publishSanitize";
+import { BRAND_PHOTO_PRESETS } from "@/lib/publishFormat";
 
 export interface PublishItemRow {
   id: number;
@@ -13,6 +18,8 @@ export interface PublishItemRow {
   tag: string | null;
   summary: string;
   body: string;
+  coverKey: string | null;
+  sort: number;
   status: string;
   publishedBy: string | null;
   publishedAtText: string | null;
@@ -85,12 +92,17 @@ function InlineEditPanel({
   const [title, setTitle] = useState(item.title);
   const [summary, setSummary] = useState(item.summary);
   const [body, setBody] = useState(item.body);
+  const [coverKey, setCoverKey] = useState(item.coverKey ?? "");
+  const [sort, setSort] = useState(String(item.sort ?? 0));
 
   return (
-    <form action={savePublishedContent.bind(null, item.id)} className="space-y-3 rounded-xl border border-brand-teal/30 bg-surface p-4 shadow-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2">
-        <div className="text-xs font-semibold text-brand-navy">
-          编辑内容草稿（<code className="font-mono text-muted">{item.slug}</code>）
+    <form
+      action={savePublishedContent.bind(null, item.id)}
+      className="space-y-3 rounded-xl border border-[#0284C7]/35 bg-white p-4 shadow-xs"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2">
+        <div className="text-xs font-semibold text-[#0F172A]">
+          编辑内容草稿（<code className="font-mono text-[#64748B]">{item.slug}</code>）
         </div>
         <button type="button" onClick={onCancel} className="btn btn-sm">
           收起编辑
@@ -111,6 +123,29 @@ function InlineEditPanel({
         <div>
           <label className="label">标签（选填）</label>
           <input name="tag" value={tag} onChange={(e) => setTag(e.target.value)} maxLength={40} className="input" />
+        </div>
+        <div>
+          <label className="label">标准实景封面（仅白名单公开图）</label>
+          <select name="coverKey" value={coverKey} onChange={(e) => setCoverKey(e.target.value)} className="input">
+            <option value="">默认按产品/分类自动匹配</option>
+            {BRAND_PHOTO_PRESETS.map((preset) => (
+              <option key={preset.key} value={preset.key}>
+                {preset.categoryLabel} · {preset.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="label">展示排序权重（整数，越大越靠前）</label>
+          <input
+            name="sort"
+            type="number"
+            min={-999}
+            max={9999}
+            value={sort}
+            onChange={(e) => setSort(e.target.value)}
+            className="input font-mono"
+          />
         </div>
         <div className="md:col-span-2">
           <label className="label">标题 *</label>
@@ -135,13 +170,18 @@ function InlineEditPanel({
           />
         </div>
         <div className="md:col-span-2">
-          <label className="label">正文详情（请确认已移除供应商、进价、系数及客户单号）</label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="label">正文详情（支持 Markdown，请确认已脱敏）</label>
+            <span className="text-[11px] font-mono text-[#64748B]">
+              支持 ## 小节、- 列表、&gt; [!WARN]、| 表头 | 表头 |
+            </span>
+          </div>
           <textarea
             name="body"
             rows={5}
             value={body}
             onChange={(e) => setBody(e.target.value)}
-            maxLength={4000}
+            maxLength={3900}
             className="input"
           />
         </div>
@@ -165,16 +205,18 @@ export function PublishContentList({ items }: { items: PublishItemRow[] }) {
   return (
     <>
       {/* 桌面端内容审核与发布台账 */}
-      <div className="card hidden overflow-hidden p-0 md:block">
+      <div className="hidden overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] md:block">
         <div className="max-h-[70vh] overflow-auto">
           <table className="tbl">
-            <thead className="sticky top-0 z-10 bg-surface-ice shadow-[0_1px_0_var(--border-subtle)]">
+            <thead className="sticky top-0 z-20 bg-[#F8FAFC] shadow-[0_1px_0_#E2E8F0]">
               <tr>
-                <th className="bg-surface-ice whitespace-nowrap">类型 / 标签</th>
-                <th className="bg-surface-ice">标题与摘要（含脱敏预检）</th>
-                <th className="bg-surface-ice whitespace-nowrap">状态</th>
-                <th className="bg-surface-ice whitespace-nowrap">发布记录</th>
-                <th className="bg-surface-ice text-right whitespace-nowrap">审核操作</th>
+                <th className="bg-[#F8FAFC] whitespace-nowrap">类型 / 标签</th>
+                <th className="bg-[#F8FAFC]">标题与摘要（含脱敏预检）</th>
+                <th className="bg-[#F8FAFC] whitespace-nowrap">状态</th>
+                <th className="bg-[#F8FAFC] whitespace-nowrap">发布记录</th>
+                <th className="sticky right-0 z-20 bg-[#F8FAFC] text-right whitespace-nowrap shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.08)]">
+                  审核操作
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -183,28 +225,33 @@ export function PublishContentList({ items }: { items: PublishItemRow[] }) {
                 const previewHref = publicPreviewUrl(c.kind, c.slug);
                 return (
                   <Fragment key={c.id}>
-                    <tr className="align-top hover:bg-canvas/75">
+                    <tr className="group align-top transition-colors hover:bg-[#F8FAFC]">
                       <td className="whitespace-nowrap">
                         <span className="badge b-blue">{KIND_LABELS[c.kind] ?? c.kind}</span>
                         {c.tag && <div className="sub mt-1">{c.tag}</div>}
+                        {c.sort !== 0 && (
+                          <div className="mt-1 font-mono text-[11px] text-[#087F7D]">
+                            权重 {c.sort}
+                          </div>
+                        )}
                       </td>
                       <td className="max-w-lg">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-brand-navy">{c.title}</span>
+                          <span className="font-semibold text-[#0F172A]">{c.title}</span>
                           {c.status === "已发布" && (
                             <a
                               href={previewHref}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center gap-0.5 text-xs font-medium text-brand-teal-dark hover:underline"
+                              className="inline-flex items-center gap-0.5 text-xs font-medium text-[#0284C7] hover:underline"
                             >
                               官网页面 ↗
                             </a>
                           )}
                         </div>
-                        <div className="mt-0.5 text-xs text-ink-secondary">{c.summary}</div>
+                        <div className="mt-0.5 text-xs text-[#475569]">{c.summary}</div>
                         {c.body && (
-                          <div className="mt-1 line-clamp-2 whitespace-pre-wrap text-[11.5px] text-muted">
+                          <div className="mt-1 line-clamp-2 whitespace-pre-wrap text-[11.5px] text-[#64748B]">
                             {c.body}
                           </div>
                         )}
@@ -230,28 +277,30 @@ export function PublishContentList({ items }: { items: PublishItemRow[] }) {
                           {c.status}
                         </span>
                       </td>
-                      <td className="whitespace-nowrap text-xs text-ink-secondary">
+                      <td className="whitespace-nowrap text-xs text-[#475569]">
                         {c.publishedAtText ? (
                           <>
-                            <div>{c.publishedBy}</div>
+                            <div className="font-medium text-[#0F172A]">{c.publishedBy}</div>
                             <div className="sub font-mono tabular-nums">{c.publishedAtText}</div>
                           </>
                         ) : (
-                          <span className="text-muted">尚未发布</span>
+                          <span className="text-slate-400">尚未发布</span>
                         )}
                       </td>
-                      <td className="whitespace-nowrap text-right">
+                      <td className="sticky right-0 z-10 bg-white text-right whitespace-nowrap shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.06)] group-hover:bg-[#F8FAFC]">
                         <div className="flex justify-end gap-1.5">
                           <button
                             type="button"
                             onClick={() => setEditingId(isEditing ? null : c.id)}
-                            className={`btn btn-sm ${isEditing ? "border-brand-teal bg-brand-teal-soft text-brand-teal-dark" : ""}`}
+                            className={`btn btn-sm ${
+                              isEditing ? "border-[#0284C7] bg-[#E0F2FE] text-[#0369A1]" : ""
+                            }`}
                           >
                             {isEditing ? "收起" : "编辑"}
                           </button>
                           {c.status !== "已发布" ? (
                             <form action={setPublishStatus.bind(null, c.id, "已发布")}>
-                              <button className="btn btn-sm btn-teal">发布到官网</button>
+                              <button className="btn btn-sm btn-primary">发布到官网</button>
                             </form>
                           ) : (
                             <form action={setPublishStatus.bind(null, c.id, "已下架")}>
@@ -270,7 +319,7 @@ export function PublishContentList({ items }: { items: PublishItemRow[] }) {
                       </td>
                     </tr>
                     {isEditing && (
-                      <tr className="bg-surface-ice/60">
+                      <tr className="bg-[#F8FAFC]">
                         <td colSpan={5} className="p-3">
                           <InlineEditPanel item={c} onCancel={() => setEditingId(null)} />
                         </td>
@@ -281,7 +330,7 @@ export function PublishContentList({ items }: { items: PublishItemRow[] }) {
               })}
               {!items.length && (
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-sm text-muted">
+                  <td colSpan={5} className="py-10 text-center text-sm text-[#64748B]">
                     还没有公开发布内容。可在上方从产品库或问题库一键生成脱敏草稿，确认无敏感信息后发布到官网。
                   </td>
                 </tr>
@@ -292,7 +341,7 @@ export function PublishContentList({ items }: { items: PublishItemRow[] }) {
       </div>
 
       {/* 移动端卡片视图（<768px） */}
-      <div className="card divide-y divide-border-subtle overflow-hidden p-0 md:hidden">
+      <div className="divide-y divide-[#E2E8F0] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white md:hidden">
         {items.map((c) => {
           const isEditing = editingId === c.id;
           const previewHref = publicPreviewUrl(c.kind, c.slug);
@@ -313,14 +362,14 @@ export function PublishContentList({ items }: { items: PublishItemRow[] }) {
               </div>
 
               <div>
-                <div className="font-semibold text-brand-navy">{c.title}</div>
-                <p className="mt-0.5 text-xs text-ink-secondary">{c.summary}</p>
+                <div className="font-semibold text-[#0F172A]">{c.title}</div>
+                <p className="mt-0.5 text-xs text-[#475569]">{c.summary}</p>
                 {c.status === "已发布" && (
                   <a
                     href={previewHref}
                     target="_blank"
                     rel="noreferrer"
-                    className="mt-1 inline-block text-xs font-medium text-brand-teal-dark hover:underline"
+                    className="mt-1 inline-block text-xs font-medium text-[#0284C7] hover:underline"
                   >
                     打开已发布官网页 ↗
                   </a>
@@ -330,7 +379,7 @@ export function PublishContentList({ items }: { items: PublishItemRow[] }) {
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 border-t border-border-subtle pt-2">
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-[#E2E8F0] pt-2">
                 <button
                   type="button"
                   onClick={() => setEditingId(isEditing ? null : c.id)}
@@ -340,7 +389,7 @@ export function PublishContentList({ items }: { items: PublishItemRow[] }) {
                 </button>
                 {c.status !== "已发布" ? (
                   <form action={setPublishStatus.bind(null, c.id, "已发布")}>
-                    <button className="btn btn-sm btn-teal">发布到官网</button>
+                    <button className="btn btn-sm btn-primary">发布到官网</button>
                   </form>
                 ) : (
                   <form action={setPublishStatus.bind(null, c.id, "已下架")}>
@@ -362,9 +411,7 @@ export function PublishContentList({ items }: { items: PublishItemRow[] }) {
           );
         })}
         {!items.length && (
-          <div className="py-10 text-center text-sm text-muted">
-            还没有公开发布内容。
-          </div>
+          <div className="py-10 text-center text-sm text-[#64748B]">还没有公开发布内容。</div>
         )}
       </div>
     </>

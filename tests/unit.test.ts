@@ -29,6 +29,11 @@ import { buildOssUrl, normalizeOssKey, readOssConfigFromEnv, signOssRequest } fr
 import { computeOrderMetrics } from "../src/lib/orderMetrics";
 import { buildPriceMatrix, matrixCellKey } from "../src/lib/productMatrix";
 import { detectPublishLeakRisks } from "../src/lib/publishSanitize";
+import {
+  encodePublishBodyWithCover,
+  extractPublishCoverAndBody,
+  parseKnowledgeMarkdown,
+} from "../src/lib/publishFormat";
 import { mcQuoteFixture, yayinQuoteFixture } from "../prisma/quote-fixtures";
 
 const mc = parseMcWorkbook(mcQuoteFixture());
@@ -437,5 +442,41 @@ describe("其他", () => {
       ["内部业务单号", "成本/加价术语", "疑似手机号", "往来方/联系人称谓", "具体计价金额"],
     );
     assert.equal(risky.filter((r) => r.level === "high").length, 4);
+  });
+
+  test("官网发布排版编码与轻 Markdown 解析：白名单封面校验、表格及警示框解析", () => {
+    const encoded = encodePublishBodyWithCover("## 温压基准\n\n热风温度是关键。\n", "mesh-seam-tape");
+    assert.ok(encoded.startsWith("[[cover:mesh-seam-tape]]\n"));
+    const extracted = extractPublishCoverAndBody(encoded);
+    assert.equal(extracted.coverKey, "mesh-seam-tape");
+    assert.equal(extracted.cleanBody, "## 温压基准\n\n热风温度是关键。");
+
+    const blockedExternal = encodePublishBodyWithCover("正文内容", "https://evil.example.com/a.jpg");
+    assert.equal(blockedExternal, "正文内容");
+
+    const parsed = parseKnowledgeMarkdown([
+      "核心工程结论导语。",
+      "",
+      "## 工艺窗口",
+      "温度与车速需协同调整。",
+      "- 热风温度 370 °C",
+      "- 压力 2.8 kgf/cm² (0.28 MPa)",
+      "",
+      "| 参数项 | 热风压胶 (热风口) | 单位 |",
+      "| --- | --- | --- |",
+      "| 喷嘴温度 | 360-380 | °C |",
+      "",
+      "> [!WARN] 强防泼水注意事项",
+      "> 需先行来料试压核对表面张力。",
+    ].join("\n"));
+
+    assert.deepEqual(parsed.introParagraphs, ["核心工程结论导语。"]);
+    assert.equal(parsed.sections.length, 1);
+    assert.equal(parsed.sections[0].heading, "工艺窗口");
+    assert.deepEqual(parsed.sections[0].bullets, ["热风温度 370 °C", "压力 2.8 kgf/cm² (0.28 MPa)"]);
+    assert.deepEqual(parsed.sections[0].table?.headers, ["参数项", "热风压胶 (热风口)", "单位"]);
+    assert.deepEqual(parsed.sections[0].table?.rows, [["喷嘴温度", "360-380", "°C"]]);
+    assert.equal(parsed.sections[0].callout?.tone, "warn");
+    assert.equal(parsed.sections[0].callout?.title, "强防泼水注意事项");
   });
 });
