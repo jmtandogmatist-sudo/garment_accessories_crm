@@ -11,9 +11,9 @@ import {
 } from "@/lib/productTaxonomy";
 import QuickPriceDrawer, { type DrawerCustomer, type DrawerSeriesSummary } from "./QuickPriceDrawer";
 import { CatalogMobileList } from "./products/CatalogMobileList";
-import { CatalogSectionTable } from "./products/CatalogSectionTable";
+import { CatalogSectionTable, type CatalogTableSection } from "./products/CatalogSectionTable";
 import { CatalogToolbar } from "./products/CatalogToolbar";
-import type { CatalogSeriesItem } from "./products/types";
+import type { CatalogSeriesItem, CatalogViewMode } from "./products/types";
 
 export type { CatalogSeriesItem };
 
@@ -28,7 +28,7 @@ type Props = {
   initialCategory: string;
   initialSupplierId: string;
   initialUnit: string;
-  initialView: "category" | "supplier";
+  initialView: CatalogViewMode;
   canSeeCost: boolean;
   msg?: string;
 };
@@ -53,7 +53,8 @@ export default function ProductsCatalog({
   const [selectedCat, setSelectedCat] = useState(initialCategory);
   const [selectedSupplier, setSelectedSupplier] = useState(initialSupplierId);
   const [selectedUnit, setSelectedUnit] = useState(initialUnit);
-  const [viewMode, setViewMode] = useState<"category" | "supplier">(initialView);
+  const [viewMode, setViewMode] = useState<CatalogViewMode>(initialView);
+  const [simMarkup, setSimMarkup] = useState("1.25");
   const [expandedFamilies, setExpandedFamilies] = useState<Record<string, boolean>>({});
   const [allExpandedOverride, setAllExpandedOverride] = useState<boolean | null>(null);
   const [drawerState, setDrawerState] = useState<{
@@ -79,7 +80,7 @@ export default function ProductsCatalog({
     if (selectedCat) qs.set("cat", selectedCat);
     if (selectedSupplier) qs.set("supplier", selectedSupplier);
     if (selectedUnit) qs.set("unit", selectedUnit);
-    if (viewMode === "supplier") qs.set("view", "supplier");
+    if (viewMode !== "category") qs.set("view", viewMode);
     if (showAll) qs.set("all", "1");
     const target = qs.toString() ? `/products?${qs.toString()}` : "/products";
     const current = window.location.pathname + window.location.search;
@@ -126,7 +127,9 @@ export default function ProductsCatalog({
   const baseFiltered = useMemo(() => {
     return items.filter((it) => {
       if (selectedSupplier && String(it.supplierId) !== selectedSupplier) return false;
-      if (selectedUnit && it.pricingUnit !== selectedUnit) return false;
+      if (selectedUnit === "米" && it.pricingUnit !== "米") return false;
+      if (selectedUnit === "平方米" && it.pricingUnit !== "平方米") return false;
+      if (selectedUnit === "盘" && !(it.pricingUnit === "米" && (it.metersPerRoll ?? 100) > 0)) return false;
       if (qNorm && !matchesItem(it, qNorm)) return false;
       return true;
     });
@@ -147,11 +150,14 @@ export default function ProductsCatalog({
 
   const families = useMemo(() => groupSeriesIntoFamilies(filteredItems), [filteredItems]);
 
-  const sections = useMemo(() => {
-    const map = new Map<
-      string,
-      { id: string; title: string; subtitle?: string; badge?: string; order: number; families: typeof families }
-    >();
+  const sections: CatalogTableSection[] = useMemo(() => {
+    if (viewMode === "flat") {
+      return families.length
+        ? [{ id: "flat", title: "全部系列", families }]
+        : [];
+    }
+
+    const map = new Map<string, CatalogTableSection & { order: number }>();
     for (const fam of families) {
       const p = fam.primary;
       if (viewMode === "category") {
@@ -164,7 +170,6 @@ export default function ProductsCatalog({
             id: key,
             title: key,
             subtitle: meta.summary,
-            badge: meta.tone,
             order: categoryOrder(key),
             families: [fam],
           });
@@ -183,13 +188,21 @@ export default function ProductsCatalog({
         }
       }
     }
-    return [...map.values()].sort((a, b) => a.order - b.order);
+    return [...map.values()]
+      .sort((a, b) => a.order - b.order)
+      .map(({ id, title, subtitle, families: famList }) => ({ id, title, subtitle, families: famList }));
   }, [families, viewMode]);
 
   const totalPrices = useMemo(
     () => filteredItems.reduce((sum, it) => sum + it.priceCount, 0),
     [filteredItems],
   );
+
+  const simMarkupFactor = useMemo(() => {
+    if (!canSeeCost) return null;
+    const val = Number(simMarkup);
+    return Number.isFinite(val) && val > 0 ? val : null;
+  }, [canSeeCost, simMarkup]);
 
   const collapsibleFamilies = useMemo(() => families.filter((f) => f.variants.length > 0), [families]);
   const hasCollapsibleVariants = collapsibleFamilies.length > 0;
@@ -241,7 +254,7 @@ export default function ProductsCatalog({
       if (selectedCat) qs.set("cat", selectedCat);
       if (selectedSupplier) qs.set("supplier", selectedSupplier);
       if (selectedUnit) qs.set("unit", selectedUnit);
-      if (viewMode === "supplier") qs.set("view", "supplier");
+      if (viewMode !== "category") qs.set("view", viewMode);
       if (showAll) qs.set("all", "1");
       const str = qs.toString();
       router.push(str ? `/products?${str}` : "/products");
@@ -254,16 +267,16 @@ export default function ProductsCatalog({
   }, [allFamiliesByKey, drawerState.familyKey]);
 
   return (
-    <div className="space-y-4">
+    <div className="animate-fade-up space-y-3.5">
       {/* 顶部标题与动作区 */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-brand-navy">产品价格</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-[#0F172A]">产品价格库</h1>
           <p className="sub mt-0.5 tabular-nums">
-            <span className="font-mono font-medium text-ink">{filteredItems.length}</span> 个系列
+            <span className="font-mono font-medium text-[#0F172A]">{filteredItems.length} 个系列</span>
             {families.length < filteredItems.length ? `（收敛为 ${families.length} 个主系列）` : ""}
             {" · "}
-            <span className="font-mono font-medium text-ink">{totalPrices}</span> 条规格价
+            <span className="font-mono font-medium text-[#0F172A]">{totalPrices}</span> 条规格价
             {inactiveCount > 0 && !showAll ? ` · 另有 ${inactiveCount} 个已停用` : ""}。
             {canSeeCost
               ? "价格随时可改，改价不影响已下订单，并保留调价记录。"
@@ -273,30 +286,30 @@ export default function ProductsCatalog({
 
         <div className="flex flex-wrap items-center gap-2">
           {inactiveCount > 0 && (
-            <Link href={showAll ? "/products" : "/products?all=1"} className="btn">
+            <Link href={showAll ? "/products" : "/products?all=1"} className="btn btn-sm">
               {showAll ? "隐藏已停用" : `显示已停用 (${inactiveCount})`}
             </Link>
           )}
           {canSeeCost && (
             <>
               <details className="relative">
-                <summary className="btn list-none select-none">导入与模板 ▾</summary>
-                <div className="absolute right-0 z-30 mt-1.5 w-44 rounded-xl border border-border-subtle bg-surface p-1.5 shadow-lg">
+                <summary className="btn btn-sm list-none select-none">导入与模板 ▾</summary>
+                <div className="absolute right-0 z-30 mt-1.5 w-44 rounded-xl border border-[#E2E8F0] bg-white p-1.5 shadow-lg">
                   <Link
                     href="/products/import"
-                    className="block rounded-lg px-3 py-2 text-[13px] text-ink hover:bg-surface-ice hover:text-brand-navy"
+                    className="block rounded-lg px-3 py-2 text-[13px] text-[#0F172A] hover:bg-[#F8FAFC] hover:text-[#0284C7]"
                   >
                     导入供应商报价单
                   </Link>
                   <a
                     href="/api/products/template"
-                    className="block rounded-lg px-3 py-2 text-[13px] text-ink hover:bg-surface-ice hover:text-brand-navy"
+                    className="block rounded-lg px-3 py-2 text-[13px] text-[#0F172A] hover:bg-[#F8FAFC] hover:text-[#0284C7]"
                   >
                     下载标准导入模板
                   </a>
                 </div>
               </details>
-              <Link href="/products/new" className="btn btn-primary">
+              <Link href="/products/new" className="btn btn-sm btn-primary">
                 + 新增系列
               </Link>
             </>
@@ -305,22 +318,22 @@ export default function ProductsCatalog({
       </div>
 
       {/* 同级业务视图 Tab */}
-      <div className="flex items-center gap-1 border-b border-border-subtle">
+      <div className="flex items-center gap-1 border-b border-[#E2E8F0]">
         <Link
           href="/products"
-          className="border-b-2 border-brand-teal px-3.5 py-2 text-[13.5px] font-semibold text-brand-navy"
+          className="border-b-2 border-[#0284C7] px-3.5 py-2 text-[13.5px] font-semibold text-[#0F172A]"
         >
           产品价格目录
-          <span className="ml-1.5 rounded-full bg-brand-teal-soft px-1.5 py-0.5 font-mono text-[11px] font-semibold text-brand-teal-dark tabular-nums">
+          <span className="ml-1.5 rounded-full bg-[#E0F2FE] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#0284C7] tabular-nums">
             {items.length}
           </span>
         </Link>
         <Link
           href="/products/specs"
-          className="border-b-2 border-transparent px-3.5 py-2 text-[13.5px] font-medium text-ink-secondary transition-colors hover:text-ink"
+          className="border-b-2 border-transparent px-3.5 py-2 text-[13.5px] font-medium text-[#64748B] transition-colors hover:text-[#0F172A]"
         >
           规格与往来别名
-          <span className="ml-1.5 rounded-full bg-surface-ice px-1.5 py-0.5 font-mono text-[11px] text-ink-secondary tabular-nums">
+          <span className="ml-1.5 rounded-full bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[11px] text-[#475569] tabular-nums">
             {specCount}
           </span>
         </Link>
@@ -378,7 +391,7 @@ export default function ProductsCatalog({
         </div>
       )}
 
-      {/* 筛选栏 */}
+      {/* 紧凑型双行工具栏 */}
       <CatalogToolbar
         query={query}
         onQueryChange={setQuery}
@@ -400,12 +413,16 @@ export default function ProductsCatalog({
         hasCollapsibleVariants={hasCollapsibleVariants}
         allVariantsExpanded={allVariantsExpanded}
         onToggleAllVariants={handleToggleAllVariants}
+        canSeeCost={canSeeCost}
+        simMarkup={simMarkup}
+        onSimMarkupChange={setSimMarkup}
+        onResetSimMarkup={() => setSimMarkup("1.25")}
       />
 
-      {/* 分组内容区 */}
+      {/* 统一高密度数据表格与移动端列表 */}
       {sections.length === 0 ? (
         <div className="card py-12 text-center">
-          <div className="text-sm font-medium text-ink">没有找到匹配的产品系列</div>
+          <div className="text-sm font-medium text-[#0F172A]">没有找到匹配的产品系列</div>
           <p className="sub mt-1">
             可以尝试输入区间内的具体型号（如 <span className="font-mono">MC-305</span>）、颜色（如 砖红色）或清空筛选条件。
           </p>
@@ -416,47 +433,31 @@ export default function ProductsCatalog({
           )}
         </div>
       ) : (
-        <div className="space-y-4">
-          {sections.map((sec) => {
-            const secSeriesCount = sec.families.reduce((n, f) => n + 1 + f.variants.length, 0);
-            return (
-              <section key={sec.id} className="card overflow-hidden p-0">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-ice/80 px-4 py-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-[15px] font-semibold tracking-tight text-brand-navy">{sec.title}</h2>
-                    <span className="rounded-full bg-surface px-2 py-0.5 font-mono text-[11.5px] font-medium text-ink-secondary ring-1 ring-border-subtle tabular-nums">
-                      {sec.families.length < secSeriesCount
-                        ? `${sec.families.length} 主系列 / ${secSeriesCount} 条`
-                        : `${secSeriesCount} 个系列`}
-                    </span>
-                  </div>
-                  {sec.subtitle && <span className="text-xs text-ink-secondary">{sec.subtitle}</span>}
-                </div>
+        <>
+          <CatalogSectionTable
+            sections={sections}
+            viewMode={viewMode}
+            canSeeCost={canSeeCost}
+            simMarkupFactor={simMarkupFactor}
+            qNorm={qNorm}
+            matchesItem={matchesItem}
+            isFamilyExpanded={isFamilyExpanded}
+            onToggleFamily={handleToggleFamily}
+            onOpenDrawer={openDrawer}
+          />
 
-                <CatalogSectionTable
-                  families={sec.families}
-                  viewMode={viewMode}
-                  canSeeCost={canSeeCost}
-                  qNorm={qNorm}
-                  matchesItem={matchesItem}
-                  isFamilyExpanded={isFamilyExpanded}
-                  onToggleFamily={handleToggleFamily}
-                  onOpenDrawer={openDrawer}
-                />
-
-                <CatalogMobileList
-                  families={sec.families}
-                  viewMode={viewMode}
-                  qNorm={qNorm}
-                  matchesItem={matchesItem}
-                  isFamilyExpanded={isFamilyExpanded}
-                  onToggleFamily={handleToggleFamily}
-                  onOpenDrawer={openDrawer}
-                />
-              </section>
-            );
-          })}
-        </div>
+          <CatalogMobileList
+            sections={sections}
+            viewMode={viewMode}
+            canSeeCost={canSeeCost}
+            simMarkupFactor={simMarkupFactor}
+            qNorm={qNorm}
+            matchesItem={matchesItem}
+            isFamilyExpanded={isFamilyExpanded}
+            onToggleFamily={handleToggleFamily}
+            onOpenDrawer={openDrawer}
+          />
+        </>
       )}
 
       {/* 右侧快速查价抽屉 */}

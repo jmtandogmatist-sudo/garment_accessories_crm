@@ -206,46 +206,46 @@ export default function QuickPriceDrawer({
 
   return (
     <div
-      className="no-print fixed inset-0 z-50 flex justify-end bg-brand-navy-deep/45 backdrop-blur-[1.5px]"
+      className="no-print fixed inset-0 z-50 flex justify-end bg-slate-950/45 backdrop-blur-[1.5px]"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="快速查价试算抽屉"
     >
       <div
-        className="flex h-full w-full max-w-xl flex-col bg-surface shadow-2xl"
+        className="flex h-full w-full max-w-xl flex-col border-l border-[#E2E8F0] bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 顶部标题区 */}
-        <div className="flex items-start justify-between gap-3 border-b border-border-subtle bg-surface-ice/80 px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-5 py-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className={`badge ${cat.tone}`}>{activeSummary.standardCategory}</span>
-              <span className="text-xs text-ink-secondary">{activeSummary.supplierName}</span>
+              <span className="text-xs text-[#64748B]">{activeSummary.supplierName}</span>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-2">
               {activeSwatch && (
                 <span
-                  className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-border-strong"
+                  className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-[#CBD5E1]"
                   style={{ background: activeSwatch }}
                 />
               )}
-              <h2 className="text-[17px] font-semibold tracking-tight text-brand-navy">
+              <h2 className="text-[17px] font-semibold tracking-tight text-[#0F172A]">
                 {activeSummary.displayName}
                 {activeSummary.variantLabel && (
-                  <span className="ml-1.5 text-[14px] font-medium text-brand-teal-dark">
+                  <span className="ml-1.5 text-[14px] font-medium text-[#0284C7]">
                     （{activeSummary.variantLabel}）
                   </span>
                 )}
               </h2>
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
-              <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11.5px] text-ink ring-1 ring-border-subtle">
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#64748B]">
+              <code className="rounded border border-[#E2E8F0] bg-white px-1.5 py-0.5 font-mono text-[11.5px] text-[#0F172A]">
                 {activeSummary.cleanModelRange}
               </code>
               <span>计价：元/{pricingUnit}</span>
               {activeSummary.minWidth && (
-                <span className="font-mono text-amber-700 tabular-nums">· 起算 ≥{activeSummary.minWidth}mm</span>
+                <span className="font-mono text-[#D97706] tabular-nums">· 起算 ≥{activeSummary.minWidth}mm</span>
               )}
               {!isSqm && activeSummary.metersPerRoll && (
                 <span className="font-mono tabular-nums">· {activeSummary.metersPerRoll}米/盘</span>
@@ -259,7 +259,7 @@ export default function QuickPriceDrawer({
             <button
               type="button"
               onClick={onClose}
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-secondary hover:bg-surface-ice hover:text-brand-navy"
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
               aria-label="关闭抽屉"
             >
               <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
@@ -286,13 +286,13 @@ export default function QuickPriceDrawer({
                       onClick={() => handleSelectVariant(m)}
                       className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                         selected
-                          ? "border-brand-teal bg-brand-teal-soft text-brand-navy"
-                          : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:bg-surface-ice"
+                          ? "border-[#0284C7] bg-[#E0F2FE] text-[#0F172A]"
+                          : "border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1] hover:bg-[#F8FAFC]"
                       }`}
                     >
                       {sw && (
                         <span
-                          className="h-2.5 w-2.5 shrink-0 rounded-full border border-border-strong"
+                          className="h-2.5 w-2.5 shrink-0 rounded-full border border-[#CBD5E1]"
                           style={{ background: sw }}
                         />
                       )}
@@ -306,12 +306,12 @@ export default function QuickPriceDrawer({
           )}
 
           {/* 试算参数区 */}
-          <div className="space-y-3 rounded-xl border border-border-subtle bg-surface-ice/60 p-3.5">
+          <div className="space-y-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="label">指定客户（自动带专属系数与历史价）</label>
                 <select
-                  className="input bg-surface"
+                  className="input bg-white"
                   value={customerId}
                   onChange={(e) => handleCustomerChange(e.target.value)}
                 >
@@ -326,7 +326,7 @@ export default function QuickPriceDrawer({
               <div>
                 <label className="label">型号（用于匹配历史成交与带入开单）</label>
                 <input
-                  className="input bg-surface font-mono"
+                  className="input bg-white font-mono"
                   value={modelCode}
                   onChange={(e) => setModelCode(e.target.value.toUpperCase())}
                   placeholder="如 MC-305"
@@ -338,7 +338,7 @@ export default function QuickPriceDrawer({
               <div className="flex items-center justify-between">
                 <label className="label">厚度 mm</label>
                 {data?.options.thicknesses.length ? (
-                  <span className="text-[11px] text-muted">点击常用厚度或手填</span>
+                  <span className="text-[11px] text-[#64748B]">点击常用厚度或手填</span>
                 ) : null}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -351,8 +351,8 @@ export default function QuickPriceDrawer({
                       onClick={() => setThickness(String(t))}
                       className={`cursor-pointer rounded-md border px-2.5 py-1 font-mono text-xs font-medium tabular-nums transition-colors ${
                         on
-                          ? "border-brand-navy bg-brand-navy text-white"
-                          : "border-border-subtle bg-surface text-ink hover:border-border-strong hover:bg-surface-ice"
+                          ? "border-[#0F172A] bg-[#0F172A] text-white"
+                          : "border-[#E2E8F0] bg-white text-[#0F172A] hover:border-[#CBD5E1] hover:bg-[#F1F5F9]"
                       }`}
                     >
                       {t}mm
@@ -365,7 +365,7 @@ export default function QuickPriceDrawer({
                   min="0"
                   value={thickness}
                   onChange={(e) => setThickness(e.target.value)}
-                  className="input w-24 bg-surface font-mono text-xs tabular-nums"
+                  className="input w-24 bg-white font-mono text-xs tabular-nums"
                   placeholder="厚度"
                   aria-label="厚度 mm"
                 />
@@ -377,7 +377,7 @@ export default function QuickPriceDrawer({
                 <div className="flex items-center justify-between">
                   <label className="label">宽度 mm（支持输入非标宽度，如 21）</label>
                   {activeSummary.minWidth && (
-                    <span className="text-[11px] text-amber-700">
+                    <span className="text-[11px] text-[#D97706]">
                       低于 {activeSummary.minWidth}mm 按 {activeSummary.minWidth}mm 计价
                     </span>
                   )}
@@ -392,8 +392,8 @@ export default function QuickPriceDrawer({
                         onClick={() => setWidth(String(w))}
                         className={`cursor-pointer rounded-md border px-2 py-1 font-mono text-xs font-medium tabular-nums transition-colors ${
                           on
-                            ? "border-brand-teal bg-brand-teal text-white"
-                            : "border-border-subtle bg-surface text-ink hover:border-border-strong hover:bg-surface-ice"
+                            ? "border-[#0284C7] bg-[#0284C7] text-white"
+                            : "border-[#E2E8F0] bg-white text-[#0F172A] hover:border-[#CBD5E1] hover:bg-[#F1F5F9]"
                         }`}
                       >
                         {w}mm
@@ -406,7 +406,7 @@ export default function QuickPriceDrawer({
                     min="0"
                     value={width}
                     onChange={(e) => setWidth(e.target.value)}
-                    className="input w-28 bg-surface font-mono text-xs tabular-nums"
+                    className="input w-28 bg-white font-mono text-xs tabular-nums"
                     placeholder="任意宽度 mm"
                     aria-label="宽度 mm"
                   />
@@ -423,15 +423,15 @@ export default function QuickPriceDrawer({
                   step="any"
                   value={qty}
                   onChange={(e) => setQty(e.target.value)}
-                  className="input bg-surface font-mono tabular-nums"
+                  className="input bg-white font-mono tabular-nums"
                 />
               </div>
               <div>
                 <label className="label">单位</label>
                 {isSqm ? (
-                  <input className="input bg-surface-ice text-ink-secondary" value="平方米" disabled />
+                  <input className="input bg-[#F1F5F9] text-[#475569]" value="平方米" disabled />
                 ) : (
-                  <select className="input bg-surface" value={unit} onChange={(e) => setUnit(e.target.value)}>
+                  <select className="input bg-white" value={unit} onChange={(e) => setUnit(e.target.value)}>
                     <option value="米">米</option>
                     <option value="盘">盘（{activeSummary.metersPerRoll ?? 100}米/盘）</option>
                   </select>
@@ -439,12 +439,12 @@ export default function QuickPriceDrawer({
               </div>
               <div>
                 <label className="label">计税口径</label>
-                <div className="grid grid-cols-2 rounded-lg border border-border-subtle bg-surface p-0.5 text-xs">
+                <div className="grid grid-cols-2 rounded-lg border border-[#E2E8F0] bg-white p-0.5 text-xs">
                   <button
                     type="button"
                     onClick={() => setTaxIncluded(true)}
                     className={`cursor-pointer rounded-md py-1.5 font-medium transition-colors ${
-                      taxIncluded ? "bg-brand-navy text-white" : "text-ink-secondary hover:text-ink"
+                      taxIncluded ? "bg-[#0F172A] text-white" : "text-[#475569] hover:text-[#0F172A]"
                     }`}
                   >
                     含税
@@ -453,7 +453,7 @@ export default function QuickPriceDrawer({
                     type="button"
                     onClick={() => setTaxIncluded(false)}
                     className={`cursor-pointer rounded-md py-1.5 font-medium transition-colors ${
-                      !taxIncluded ? "bg-brand-navy text-white" : "text-ink-secondary hover:text-ink"
+                      !taxIncluded ? "bg-[#0F172A] text-white" : "text-[#475569] hover:text-[#0F172A]"
                     }`}
                   >
                     不含税
@@ -462,7 +462,7 @@ export default function QuickPriceDrawer({
               </div>
             </div>
             {!taxIncluded && data && !data.options.hasNoTax && (
-              <div className="text-[11.5px] text-amber-700">
+              <div className="text-[11.5px] text-[#D97706]">
                 提示：该系列报价单未单独录不含税价，当前按含税价口径展示。
               </div>
             )}

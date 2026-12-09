@@ -26,6 +26,8 @@ export type CatalogSeriesItem = {
   aliasKeywords: string;
 };
 
+export type CatalogViewMode = "category" | "flat" | "supplier";
+
 export function fmtPriceRange(min: number | null, max: number | null) {
   if (min == null || max == null) return null;
   const f = (n: number) => Number(n.toFixed(3));
@@ -33,9 +35,15 @@ export function fmtPriceRange(min: number | null, max: number | null) {
   return `¥${f(min)} ~ ¥${f(max)}`;
 }
 
+export function fmtScaledPriceRange(min: number | null, max: number | null, factor: number) {
+  if (min == null || max == null || !Number.isFinite(factor) || factor <= 0) return null;
+  const scale = (n: number) => Math.round(n * factor * 1000) / 1000;
+  return fmtPriceRange(scale(min), scale(max));
+}
+
 export const RULE_TONE: Record<RuleBadge["tone"], string> = {
   amber: "border-amber-200/80 bg-amber-50 text-amber-800",
-  teal: "border-brand-teal/25 bg-brand-teal-soft text-brand-teal-dark",
+  teal: "border-sky-200/80 bg-sky-50 text-[#0284C7]",
   rose: "border-rose-200/80 bg-rose-50 text-rose-700",
-  slate: "border-border-subtle bg-surface-ice text-ink-secondary",
+  slate: "border-[#E2E8F0] bg-[#F8FAFC] text-[#475569]",
 };

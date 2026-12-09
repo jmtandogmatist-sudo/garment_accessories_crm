@@ -1,8 +1,9 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { unstable_cache } from "next/cache";
-import Nav from "@/components/Nav";
+import AppShell from "@/components/AppShell";
 import { requireUser } from "@/lib/auth";
+import { can } from "@/lib/policy";
 import { logout } from "@/actions/auth";
 import { computeReminders } from "@/lib/reminders";
 
@@ -14,15 +15,39 @@ export default async function MainLayout({ children }: { children: React.ReactNo
   const path = (await headers()).get("x-pathname") ?? "";
   // 首次登录 / 密码被重置：先改密码
   if (u.mustChangePassword && path !== "/account/password") redirect("/account/password?first=1");
+
   const mine = (await cachedReminders()).filter((r) => r.ownerIds.includes(u.id));
   const environment = process.env.CRM_ENVIRONMENT;
+  const bannerText =
+    environment === "acceptance" || environment === "regression"
+      ? `${environment === "acceptance" ? "验收环境" : "回归测试环境"} · 模拟业务数据`
+      : undefined;
+
   return (
-    <div className="min-h-screen">
-      <Nav userName={u.name} roles={u.roles} isAdmin={u.isAdmin} canSeeCost={u.canSeeCost} logout={logout} reminders={mine.length} urgent={mine.filter((r) => r.level === "red").length} />
-      <main className="md:pl-52"><div className="mx-auto max-w-[1200px] p-4 md:p-6">
-        {environment === "acceptance" || environment === "regression" ? <p className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">{environment === "acceptance" ? "验收环境" : "回归测试环境"} · 模拟业务数据</p> : null}
-        {children}
-      </div></main>
-    </div>
+    <AppShell
+      userName={u.name}
+      roles={u.roles}
+      isAdmin={u.isAdmin}
+      canSeeCost={u.canSeeCost}
+      permissions={{
+        canWriteOrder: can(u, "order:write"),
+        canManageInquiry: can(u, "inquiry:manage"),
+        canWriteExp: can(u, "experiment:write"),
+        canWriteInv: can(u, "inventory:write"),
+      }}
+      logout={logout}
+      reminders={mine.length}
+      urgent={mine.filter((r) => r.level === "red").length}
+      reminderPreview={mine.slice(0, 6).map((r) => ({
+        key: r.key,
+        level: r.level,
+        kind: r.kind,
+        title: r.title,
+        href: r.href,
+      }))}
+      bannerText={bannerText}
+    >
+      {children}
+    </AppShell>
   );
 }

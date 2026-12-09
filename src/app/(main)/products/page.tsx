@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import ProductsCatalog, { type CatalogSeriesItem } from "@/components/ProductsCatalog";
+import type { CatalogViewMode } from "@/components/products/types";
 import {
   extractRuleHighlights,
   formatModelRange,
@@ -25,7 +26,8 @@ export default async function ProductsPage({
   const sp = await searchParams;
   const q = sp.q?.trim() ?? "";
   const showAll = sp.all === "1";
-  const initialView: "category" | "supplier" = sp.view === "supplier" ? "supplier" : "category";
+  const initialView: CatalogViewMode =
+    sp.view === "supplier" ? "supplier" : sp.view === "flat" ? "flat" : "category";
 
   // 如果搜索词命中了内部规格编码或客户/供应商别名，把对应的 seriesId 一并纳入搜索结果
   const matchedSpecSeriesIds = q

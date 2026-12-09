@@ -118,7 +118,7 @@ export default function DrawerQuoteCard({
         <div className="err flex items-center gap-2">
           <svg
             aria-hidden="true"
-            className="h-4 w-4 shrink-0 text-red-600"
+            className="h-4 w-4 shrink-0 text-[#EF4444]"
             viewBox="0 0 20 20"
             fill="currentColor"
           >
@@ -131,13 +131,13 @@ export default function DrawerQuoteCard({
           <span>{err}</span>
         </div>
       ) : (
-        <div className="rounded-xl border border-brand-teal/25 bg-gradient-to-br from-brand-teal-soft/55 via-surface to-surface-ice/60 p-4 shadow-sm">
+        <div className="rounded-xl border border-sky-200/80 bg-gradient-to-br from-[#E0F2FE]/55 via-white to-[#F8FAFC] p-4 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-ink-secondary">
+            <span className="text-xs font-medium text-[#475569]">
               {data?.input.customerName ? `${data.input.customerName} · 报价试算` : "快速报价试算"}
               {loading && (
-                <span className="ml-2 inline-flex items-center gap-1 text-brand-teal-dark">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-brand-teal" />
+                <span className="ml-2 inline-flex items-center gap-1 text-[#0284C7]">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#0EA5E9]" />
                   计算中…
                 </span>
               )}
@@ -147,20 +147,20 @@ export default function DrawerQuoteCard({
 
           <div className="mt-3 grid grid-cols-2 gap-4">
             <div>
-              <div className="text-[11.5px] text-ink-secondary">
+              <div className="text-[11.5px] text-[#64748B]">
                 建议售价（{taxIncluded ? "含税" : "不含税"}）
               </div>
-              <div className="mt-0.5 font-mono text-2xl font-bold tracking-tight text-brand-navy tabular-nums">
+              <div className="mt-0.5 font-mono text-2xl font-bold tracking-tight text-[#0F172A] tabular-nums">
                 {fmtPrice(quote?.suggestedPrice)}
-                <span className="ml-1 font-sans text-xs font-normal text-muted">/{pricingUnit}</span>
+                <span className="ml-1 font-sans text-xs font-normal text-[#64748B]">/{pricingUnit}</span>
               </div>
             </div>
             <div className="text-right">
-              <div className="text-[11.5px] text-ink-secondary">
+              <div className="text-[11.5px] text-[#64748B]">
                 预估总金额
                 {unit === "盘" && data?.input.meters != null ? `（合 ${data.input.meters} 米）` : ""}
               </div>
-              <div className="mt-0.5 font-mono text-2xl font-bold tracking-tight text-brand-teal-dark tabular-nums">
+              <div className="mt-0.5 font-mono text-2xl font-bold tracking-tight text-[#0284C7] tabular-nums">
                 {quote && quote.totalAmount > 0 ? `¥${quote.totalAmount.toFixed(2)}` : "—"}
               </div>
             </div>
@@ -174,28 +174,28 @@ export default function DrawerQuoteCard({
 
           {/* 成本与毛利透视（仅成本权限角色可见） */}
           {canSeeCost && quote?.listPrice != null && quote.listPrice > 0 && (
-            <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs">
+            <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs">
               <div>
-                <div className="text-[11px] text-muted">价格表价（成本）</div>
-                <div className="mt-0.5 font-mono font-semibold text-ink tabular-nums">
+                <div className="text-[11px] text-[#64748B]">价格表价（成本）</div>
+                <div className="mt-0.5 font-mono font-semibold text-[#0F172A] tabular-nums">
                   {fmtPrice(quote.listPrice)}
-                  <span className="font-sans font-normal text-muted">/{pricingUnit}</span>
+                  <span className="font-sans font-normal text-[#64748B]">/{pricingUnit}</span>
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-muted">加价系数</div>
-                <div className="mt-0.5 font-mono font-semibold text-ink tabular-nums">
+                <div className="text-[11px] text-[#64748B]">加价系数</div>
+                <div className="mt-0.5 font-mono font-semibold text-[#0F172A] tabular-nums">
                   ×{quote.markup}
                   {quote.markupSource && (
-                    <span className="ml-1 font-sans text-[10.5px] font-normal text-muted">
+                    <span className="ml-1 font-sans text-[10.5px] font-normal text-[#64748B]">
                       {quote.markupSource}
                     </span>
                   )}
                 </div>
               </div>
               <div className="text-right">
-                <div className="text-[11px] text-muted">预计毛利</div>
-                <div className="mt-0.5 font-mono font-semibold text-emerald-700 tabular-nums">
+                <div className="text-[11px] text-[#64748B]">预计毛利</div>
+                <div className="mt-0.5 font-mono font-semibold text-[#10B981] tabular-nums">
                   {quote.grossProfit != null ? `¥${quote.grossProfit.toFixed(2)}` : "—"}
                   {quote.grossMarginPct != null ? ` (${quote.grossMarginPct}%)` : ""}
                 </div>
@@ -205,7 +205,7 @@ export default function DrawerQuoteCard({
 
           {/* 客户最近成交价参考 */}
           {data?.lastOrder && (
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-strong bg-surface-ice px-3 py-2 text-xs text-brand-navy">
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs text-[#0F172A]">
               <span>
                 该客户最近成交：
                 <b className="font-mono tabular-nums">
@@ -217,7 +217,7 @@ export default function DrawerQuoteCard({
                   : ""}
                 ）
               </span>
-              <span className="font-mono text-[11px] text-ink-secondary tabular-nums">
+              <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
                 {data.lastOrder.date} · {data.lastOrder.orderNo}
               </span>
             </div>
@@ -235,7 +235,7 @@ export default function DrawerQuoteCard({
                 <>
                   <svg
                     aria-hidden="true"
-                    className="h-3.5 w-3.5 text-brand-teal-dark"
+                    className="h-3.5 w-3.5 text-[#10B981]"
                     viewBox="0 0 20 20"
                     fill="currentColor"
                   >
@@ -245,7 +245,7 @@ export default function DrawerQuoteCard({
                       clipRule="evenodd"
                     />
                   </svg>
-                  <span>已复制报价文案</span>
+                  <span className="text-[#10B981]">已复制报价文案</span>
                 </>
               ) : (
                 <span>复制微信报价文案</span>
@@ -267,18 +267,18 @@ export default function DrawerQuoteCard({
 
       {/* 同厚度标准规格速查表（固定表头） */}
       {data && data.matrixRows.length > 0 && (
-        <div className="overflow-hidden rounded-xl border border-border-subtle bg-surface">
-          <div className="flex items-center justify-between border-b border-border-subtle bg-surface-ice/70 px-3.5 py-2.5">
-            <span className="text-xs font-semibold text-brand-navy">
+        <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+          <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5">
+            <span className="text-xs font-semibold text-[#0F172A]">
               {data.input.thickness != null ? `${data.input.thickness}mm ` : ""}标准规格速查（点击切换）
             </span>
-            <span className="font-mono text-[11px] text-muted tabular-nums">
+            <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
               共 {data.matrixRows.length} 档
             </span>
           </div>
           <div className="max-h-56 overflow-y-auto">
             <table className="tbl">
-              <thead className="sticky top-0 z-10 bg-surface-ice">
+              <thead className="sticky top-0 z-10 bg-[#F8FAFC]">
                 <tr>
                   <th>{isSqm ? "幅宽说明" : "宽度"}</th>
                   {canSeeCost && (
@@ -298,9 +298,9 @@ export default function DrawerQuoteCard({
                     <tr
                       key={row.id}
                       onClick={() => !isSqm && row.width != null && onSelectWidth(String(row.width))}
-                      className={`${!isSqm ? "cursor-pointer hover:bg-surface-ice/80" : ""} ${
+                      className={`${!isSqm ? "cursor-pointer hover:bg-[#F8FAFC]" : ""} ${
                         isCurrent
-                          ? "border-l-2 border-l-brand-teal bg-brand-teal-soft/55 font-medium"
+                          ? "border-l-2 border-l-[#0EA5E9] bg-[#E0F2FE]/55 font-medium"
                           : ""
                       }`}
                     >
@@ -308,11 +308,11 @@ export default function DrawerQuoteCard({
                         {row.width != null ? `${row.width}mm` : row.widthLabel ?? "整幅"}
                       </td>
                       {canSeeCost && (
-                        <td className="text-right font-mono text-ink-secondary tabular-nums">
+                        <td className="text-right font-mono text-[#64748B] tabular-nums">
                           {fmtPrice(row.listPrice)}
                         </td>
                       )}
-                      <td className="text-right font-mono font-medium text-brand-navy tabular-nums">
+                      <td className="text-right font-mono font-medium text-[#0F172A] tabular-nums">
                         {fmtPrice(row.suggestedPrice)}
                       </td>
                     </tr>

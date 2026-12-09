@@ -1,6 +1,7 @@
 "use client";
 
 import { STANDARD_CATEGORIES, shortSupplierName } from "@/lib/productTaxonomy";
+import type { CatalogViewMode } from "./types";
 
 interface CatalogToolbarProps {
   query: string;
@@ -12,8 +13,8 @@ interface CatalogToolbarProps {
   onSelectSupplier: (val: string) => void;
   selectedUnit: string;
   onSelectUnit: (val: string) => void;
-  viewMode: "category" | "supplier";
-  onViewModeChange: (val: "category" | "supplier") => void;
+  viewMode: CatalogViewMode;
+  onViewModeChange: (val: CatalogViewMode) => void;
   showAll: boolean;
   suppliers: { id: number; name: string; seriesCount: number }[];
   categoryCounts: Map<string, number>;
@@ -23,6 +24,10 @@ interface CatalogToolbarProps {
   hasCollapsibleVariants: boolean;
   allVariantsExpanded: boolean;
   onToggleAllVariants: () => void;
+  canSeeCost: boolean;
+  simMarkup: string;
+  onSimMarkupChange: (val: string) => void;
+  onResetSimMarkup: () => void;
 }
 
 export function CatalogToolbar({
@@ -46,11 +51,16 @@ export function CatalogToolbar({
   hasCollapsibleVariants,
   allVariantsExpanded,
   onToggleAllVariants,
+  canSeeCost,
+  simMarkup,
+  onSimMarkupChange,
+  onResetSimMarkup,
 }: CatalogToolbarProps) {
   return (
-    <div className="sticky top-0 z-10 -mx-1 rounded-xl border border-border-subtle bg-surface/95 p-3 shadow-[0_2px_8px_rgba(15,23,42,0.04)] backdrop-blur">
+    <div className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+      {/* 第一行：主操作栏 */}
       <div className="flex flex-wrap items-center gap-2">
-        <form method="get" action="/products" className="relative flex min-w-[240px] flex-1 items-center gap-1.5">
+        <form method="get" action="/products" className="relative flex min-w-[230px] flex-1 items-center gap-1.5">
           <input type="hidden" name="view" value={viewMode} />
           {selectedCat && <input type="hidden" name="cat" value={selectedCat} />}
           {selectedSupplier && <input type="hidden" name="supplier" value={selectedSupplier} />}
@@ -58,7 +68,7 @@ export function CatalogToolbar({
           {showAll && <input type="hidden" name="all" value="1" />}
           <div className="relative flex-1">
             <svg
-              className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-muted"
+              className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -72,14 +82,14 @@ export function CatalogToolbar({
               name="q"
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
-              className="input pr-8 pl-8"
-              placeholder="搜型号（如 MC-305）、系列、颜色、特性或别名…"
+              className="input h-8 pr-7 pl-8 text-[13px]"
+              placeholder="搜型号 MC-305 / 系列名 / 特性 / 别名..."
             />
             {query && (
               <button
                 type="button"
                 onClick={onClearQuery}
-                className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded px-1 text-xs text-muted hover:bg-surface-ice hover:text-brand-navy"
+                className="absolute top-1/2 right-1.5 -translate-y-1/2 cursor-pointer rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-[#0F172A]"
                 aria-label="清空搜索"
               >
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -88,14 +98,14 @@ export function CatalogToolbar({
               </button>
             )}
           </div>
-          <button type="submit" className="btn">
+          <button type="submit" className="btn btn-sm h-8">
             搜索
           </button>
         </form>
 
         <select
           aria-label="按供应商筛选"
-          className="input w-auto min-w-[140px]"
+          className="input h-8 w-auto min-w-[132px] py-1 text-[12.5px]"
           value={selectedSupplier}
           onChange={(e) => onSelectSupplier(e.target.value)}
         >
@@ -111,57 +121,119 @@ export function CatalogToolbar({
 
         <select
           aria-label="按计价方式筛选"
-          className="input w-auto min-w-[116px]"
+          className="input h-8 w-auto min-w-[122px] py-1 text-[12.5px]"
           value={selectedUnit}
           onChange={(e) => onSelectUnit(e.target.value)}
         >
           <option value="">全部计价</option>
-          <option value="米">按米（胶条）</option>
-          <option value="平方米">按㎡（整幅）</option>
+          <option value="米">按米</option>
+          <option value="平方米">按平方米</option>
+          <option value="盘">整卷（按盘）</option>
         </select>
 
         <div
-          className="inline-flex rounded-lg border border-border-subtle bg-surface-ice p-0.5 text-xs"
+          className="inline-flex h-8 items-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 text-xs"
           role="group"
-          aria-label="列表分组视角"
+          aria-label="视图切换"
         >
           <button
             type="button"
             onClick={() => onViewModeChange("category")}
-            className={`cursor-pointer rounded-md px-2.5 py-1.5 font-medium transition-colors ${
+            className={`cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors ${
               viewMode === "category"
-                ? "bg-surface text-brand-navy shadow-xs"
-                : "text-ink-secondary hover:text-ink"
+                ? "bg-white text-[#0F172A] shadow-xs"
+                : "text-[#64748B] hover:text-[#0F172A]"
             }`}
           >
-            按产品大类
+            按大类分组
+          </button>
+          <button
+            type="button"
+            onClick={() => onViewModeChange("flat")}
+            className={`cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors ${
+              viewMode === "flat"
+                ? "bg-white text-[#0F172A] shadow-xs"
+                : "text-[#64748B] hover:text-[#0F172A]"
+            }`}
+          >
+            扁平列表
           </button>
           <button
             type="button"
             onClick={() => onViewModeChange("supplier")}
-            className={`cursor-pointer rounded-md px-2.5 py-1.5 font-medium transition-colors ${
+            className={`cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors ${
               viewMode === "supplier"
-                ? "bg-surface text-brand-navy shadow-xs"
-                : "text-ink-secondary hover:text-ink"
+                ? "bg-white text-[#0F172A] shadow-xs"
+                : "text-[#64748B] hover:text-[#0F172A]"
             }`}
           >
             按供应商
           </button>
         </div>
+
+        {canSeeCost && (
+          <div className="flex h-8 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-xs">
+            <label htmlFor="global-sim-markup" className="whitespace-nowrap text-[#64748B]">
+              模拟加价
+            </label>
+            <input
+              id="global-sim-markup"
+              type="number"
+              step="0.05"
+              min="0.5"
+              max="5"
+              value={simMarkup}
+              onChange={(e) => onSimMarkupChange(e.target.value)}
+              className="w-14 rounded border border-[#CBD5E1] bg-white px-1.5 py-0.5 text-right font-mono text-xs font-semibold text-[#0284C7] tabular-nums outline-none focus:border-[#0284C7]"
+            />
+            {simMarkup !== "1.25" && (
+              <button
+                type="button"
+                onClick={onResetSimMarkup}
+                className="cursor-pointer text-[11px] text-slate-400 hover:text-[#0F172A]"
+                title="恢复默认 1.25"
+              >
+                ↺
+              </button>
+            )}
+          </div>
+        )}
+
+        {hasCollapsibleVariants && (
+          <button
+            type="button"
+            onClick={onToggleAllVariants}
+            aria-pressed={allVariantsExpanded}
+            className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+              allVariantsExpanded
+                ? "border-[#0284C7]/40 bg-[#E0F2FE] text-[#0284C7]"
+                : "border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1] hover:text-[#0F172A]"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                allVariantsExpanded ? "bg-[#0284C7]" : "bg-slate-300"
+              }`}
+            />
+            <span>{allVariantsExpanded ? "收起全部变体" : "展开全部变体"}</span>
+          </button>
+        )}
       </div>
 
-      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+      {/* 第二行：品类快速筛选 Chips */}
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2">
         <button
           type="button"
           onClick={() => onSelectCat("")}
-          className={`cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+          className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${
             !selectedCat
-              ? "border-brand-navy bg-brand-navy text-white"
-              : "border-border-subtle bg-canvas text-ink-secondary hover:border-border-strong hover:bg-surface-ice"
+              ? "border-[#0F172A] bg-[#0F172A] text-white"
+              : "border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:border-[#CBD5E1] hover:text-[#0F172A]"
           }`}
         >
           全部大类 <span className="ml-0.5 font-mono opacity-80 tabular-nums">{baseFilteredCount}</span>
         </button>
+
         {STANDARD_CATEGORIES.map((c) => {
           const count = categoryCounts.get(c.key) ?? 0;
           if (count === 0 && selectedCat !== c.key) return null;
@@ -171,10 +243,10 @@ export function CatalogToolbar({
               key={c.key}
               type="button"
               onClick={() => onSelectCat(active ? "" : c.key)}
-              className={`cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${
                 active
-                  ? "border-brand-teal bg-brand-teal text-white"
-                  : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:bg-canvas"
+                  ? "border-[#0284C7] bg-[#0284C7] text-white"
+                  : "border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1] hover:bg-[#F8FAFC]"
               }`}
             >
               {c.short} <span className="ml-0.5 font-mono opacity-80 tabular-nums">{count}</span>
@@ -182,26 +254,15 @@ export function CatalogToolbar({
           );
         })}
 
-        <div className="ml-auto flex items-center gap-3">
-          {hasCollapsibleVariants && (
-            <button
-              type="button"
-              onClick={onToggleAllVariants}
-              className="cursor-pointer text-xs font-medium text-ink-secondary hover:text-brand-navy"
-            >
-              {allVariantsExpanded ? "收起全部变体" : "展开全部变体"}
-            </button>
-          )}
-          {hasActiveFilter && (
-            <button
-              type="button"
-              onClick={onResetFilters}
-              className="cursor-pointer text-xs font-medium text-brand-teal-dark hover:underline"
-            >
-              重置筛选
-            </button>
-          )}
-        </div>
+        {hasActiveFilter && (
+          <button
+            type="button"
+            onClick={onResetFilters}
+            className="ml-auto cursor-pointer text-xs font-medium text-[#0284C7] hover:underline"
+          >
+            重置筛选
+          </button>
+        )}
       </div>
     </div>
   );

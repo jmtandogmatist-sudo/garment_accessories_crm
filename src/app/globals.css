@@ -1,32 +1,75 @@
 @import "tailwindcss";
 
 :root {
-  --canvas: #F7F9FB;
+  /* === 衣凡达业务系统（YIFANDA · SEAM CRM）Design Tokens === */
+  /* 侧边栏（Deep Slate Rail） */
+  --sidebar-bg: #0F172A;
+  --sidebar-border: rgba(255, 255, 255, 0.08);
+  --sidebar-active-bar: #0EA5E9;
+  --sidebar-active-bg: rgba(14, 165, 233, 0.12);
+  --sidebar-hover-bg: rgba(255, 255, 255, 0.06);
+  --sidebar-text: #CBD5E1;
+  --sidebar-text-muted: #64748B;
+
+  /* 主工作区与容器（Linear / Stripe 浅灰工程画布） */
+  --canvas: #F8FAFC;
   --surface: #FFFFFF;
-  --surface-ice: #EEF4F7;
+  --surface-subtle: #F1F5F9;
+  --surface-ice: #F1F5F9;
   --brand-ice: var(--surface-ice);
-  --border-subtle: #DCE5EB;
-  --border-strong: #CBD7E0;
-  --brand-navy: #12304A;
-  --brand-navy-deep: #0B1E30;
-  --brand-navy-void: #081624;
-  --brand-teal: #00A6A6;
-  --brand-teal-dark: #087F7D;
-  --brand-teal-soft: #E6F6F6;
-  --brand-teal-light: #65D3CF;
+  --border-subtle: #E2E8F0;
+  --border-strong: #CBD5E1;
+
+  /* 品牌交互主色（Tech Blue + Sky Accent） */
+  --brand-primary: #0284C7;
+  --brand-primary-hover: #0369A1;
+  --brand-primary-soft: #E0F2FE;
+  --brand-sky: #0EA5E9;
+
+  /* 语义状态色 */
+  --status-success: #10B981;
+  --status-success-soft: #ECFDF5;
+  --status-warning: #F59E0B;
+  --status-warning-soft: #FFFBEB;
+  --status-danger: #EF4444;
+  --status-danger-soft: #FEF2F2;
+
+  /* 文字色阶 */
   --brand-ink: #0F172A;
   --ink-secondary: #475569;
-  --brand-muted: #526472;
+  --brand-muted: #64748B;
   --ink-placeholder: #94A3B8;
+
+  /* 兼容既有业务页面与导出组件的品牌色映射 */
+  --brand-navy: #0F172A;
+  --brand-navy-deep: #0B1220;
+  --brand-navy-void: #020617;
+  --brand-teal: #0284C7;
+  --brand-teal-dark: #0369A1;
+  --brand-teal-soft: #E0F2FE;
+  --brand-teal-light: #38BDF8;
   --risk-heat: #F26A3D;
 }
 
 @theme inline {
+  --color-sidebar-bg: var(--sidebar-bg);
+  --color-sidebar-active-bar: var(--sidebar-active-bar);
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
+  --color-surface-subtle: var(--surface-subtle);
   --color-surface-ice: var(--surface-ice);
   --color-border-subtle: var(--border-subtle);
   --color-border-strong: var(--border-strong);
+
+  --color-brand-primary: var(--brand-primary);
+  --color-brand-primary-hover: var(--brand-primary-hover);
+  --color-brand-primary-soft: var(--brand-primary-soft);
+  --color-brand-sky: var(--brand-sky);
+
+  --color-status-success: var(--status-success);
+  --color-status-warning: var(--status-warning);
+  --color-status-danger: var(--status-danger);
+
   --color-brand-navy: var(--brand-navy);
   --color-brand-navy-deep: var(--brand-navy-deep);
   --color-brand-navy-void: var(--brand-navy-void);
@@ -34,10 +77,12 @@
   --color-brand-teal-dark: var(--brand-teal-dark);
   --color-brand-teal-soft: var(--brand-teal-soft);
   --color-brand-teal-light: var(--brand-teal-light);
+
   --color-ink: var(--brand-ink);
   --color-ink-secondary: var(--ink-secondary);
   --color-muted: var(--brand-muted);
   --color-risk-heat: var(--risk-heat);
+
   --font-sans: var(--font-ibm-plex-sans), "HarmonyOS Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: var(--font-ibm-plex-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
@@ -54,6 +99,8 @@ body {
   font-family: var(--font-sans);
   font-size: 14px;
   line-height: 1.5;
+  /* 全局金额、型号、尺寸规格强制启用等宽数字对齐 */
+  font-variant-numeric: tabular-nums;
 }
 
 code,
@@ -61,12 +108,17 @@ kbd,
 pre,
 .font-mono {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
-/* 硅谷 B2B 标志性细节：全站数字等宽对齐 */
 .tabular-nums,
 .tbl td,
-.tbl th {
+.tbl th,
+.kpi-card,
+.badge,
+input,
+select,
+textarea {
   font-variant-numeric: tabular-nums;
 }
 
@@ -85,25 +137,25 @@ pre,
     @apply rounded-xl border border-border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-shadow duration-150;
   }
   .card-title {
-    @apply mb-3 text-[15px] font-semibold tracking-[-0.015em] text-brand-navy;
+    @apply mb-3 text-[15px] font-semibold tracking-[-0.015em] text-ink;
   }
   .btn {
-    @apply inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-[13px] font-medium whitespace-nowrap text-ink-secondary shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition-all duration-150 hover:border-border-strong hover:bg-canvas active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40;
+    @apply inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-[13px] font-medium whitespace-nowrap text-ink-secondary shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition-all duration-150 hover:border-border-strong hover:bg-canvas hover:text-ink active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40;
   }
   .btn-primary {
-    @apply border-brand-navy bg-brand-navy text-white shadow-[0_1px_2px_rgba(18,48,74,0.22)] hover:border-brand-navy-deep hover:bg-brand-navy-deep;
+    @apply border-brand-primary bg-brand-primary text-white shadow-[0_1px_2px_rgba(2,132,199,0.22)] hover:border-brand-primary-hover hover:bg-brand-primary-hover hover:text-white;
   }
   .btn-teal {
-    @apply border-brand-teal bg-brand-teal text-white shadow-[0_1px_2px_rgba(0,166,166,0.25)] hover:border-brand-teal-dark hover:bg-brand-teal-dark;
+    @apply border-brand-primary bg-brand-primary text-white shadow-[0_1px_2px_rgba(2,132,199,0.22)] hover:border-brand-primary-hover hover:bg-brand-primary-hover hover:text-white;
   }
   .btn-danger {
-    @apply border-red-200 bg-surface text-red-600 hover:border-red-300 hover:bg-red-50;
+    @apply border-red-200 bg-surface text-red-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700;
   }
   .btn-sm {
     @apply rounded-md px-2.5 py-1 text-xs;
   }
   .input {
-    @apply w-full rounded-lg border border-border-strong bg-surface px-2.5 py-1.5 text-[14px] text-ink shadow-[0_1px_1px_rgba(15,23,42,0.02)] outline-none transition-all duration-150 placeholder:text-slate-400 focus:border-brand-teal focus:ring-2 focus:ring-brand-teal/20;
+    @apply w-full rounded-lg border border-border-strong bg-surface px-2.5 py-1.5 text-[14px] text-ink shadow-[0_1px_1px_rgba(15,23,42,0.02)] outline-none transition-all duration-150 placeholder:text-slate-400 focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20;
   }
   .label {
     @apply mb-1 block text-xs font-medium text-muted;
@@ -118,10 +170,10 @@ pre,
     @apply border-b border-border-subtle bg-canvas px-3 py-2.5 text-left text-[12px] font-medium whitespace-nowrap text-muted;
   }
   .tbl td {
-    @apply border-b border-border-subtle/60 px-3 py-2.5 align-top transition-colors duration-100;
+    @apply border-b border-border-subtle/75 px-3 py-2.5 align-top transition-colors duration-100;
   }
   .tbl tbody tr:hover td {
-    @apply bg-canvas/80;
+    @apply bg-canvas/90;
   }
   .tbl tbody tr:last-child td {
     @apply border-b-0;
@@ -130,19 +182,19 @@ pre,
     @apply inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium whitespace-nowrap;
   }
   .b-red {
-    @apply border-red-200/80 bg-red-50/90 text-red-700;
+    @apply border-red-200/90 bg-red-50 text-red-700;
   }
   .b-yel {
-    @apply border-amber-200/80 bg-amber-50/90 text-amber-800;
+    @apply border-amber-200/90 bg-amber-50 text-amber-800;
   }
   .b-grn {
-    @apply border-emerald-200/80 bg-emerald-50/90 text-emerald-700;
+    @apply border-emerald-200/90 bg-emerald-50 text-emerald-700;
   }
   .b-blue {
-    @apply border-brand-teal/25 bg-brand-teal-soft text-brand-navy;
+    @apply border-sky-200/90 bg-sky-50 text-sky-800;
   }
   .b-gray {
-    @apply border-border-subtle bg-surface-ice/80 text-muted;
+    @apply border-border-subtle bg-surface-subtle text-muted;
   }
   .warn {
     @apply rounded-lg border border-amber-200/90 bg-amber-50/80 px-3.5 py-2.5 text-[13px] text-amber-900;
@@ -151,7 +203,7 @@ pre,
     @apply rounded-lg border border-red-200/90 bg-red-50/80 px-3.5 py-2.5 text-[13px] text-red-700;
   }
   .link {
-    @apply font-medium text-brand-teal-dark transition-colors hover:text-brand-navy hover:underline;
+    @apply font-medium text-brand-primary transition-colors hover:text-brand-primary-hover hover:underline;
   }
   .kpi-card {
     @apply rounded-xl border border-border-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all duration-150 hover:border-border-strong hover:shadow-[0_4px_12px_rgba(15,23,42,0.05)];

@@ -119,8 +119,17 @@ export async function deleteCustomerMarkup(customerId: number, seriesId: number)
 
 // ---------- 供应商 ----------
 export async function saveSupplier(id: number | null, f: FormData) {
-  await requireUser();
-  const data = { name: s(f, "name") ?? "未命名供应商", contact: s(f, "contact"), phone: s(f, "phone"), address: s(f, "address"), settlement: s(f, "settlement") ?? "月结", rebateRule: s(f, "rebateRule"), shippingRule: s(f, "shippingRule"), note: s(f, "note") };
+  const me = await requireUser();
+  const data = {
+    name: s(f, "name") ?? "未命名供应商",
+    contact: s(f, "contact"),
+    phone: s(f, "phone"),
+    address: s(f, "address"),
+    settlement: s(f, "settlement") ?? "月结",
+    ...(me.canSeeCost ? { rebateRule: s(f, "rebateRule") } : {}),
+    shippingRule: s(f, "shippingRule"),
+    note: s(f, "note"),
+  };
   if (id) await db.supplier.update({ where: { id }, data });
   else await db.supplier.create({ data });
   revalidatePath("/suppliers");

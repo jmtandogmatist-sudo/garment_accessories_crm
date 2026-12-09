@@ -18,7 +18,13 @@ const ORDER_INCLUDE = {
   purchases: true,
 } satisfies Prisma.OrderInclude;
 
-async function buildOrderWhere(tabRaw: string | undefined, qRaw: string | undefined, userId: number, now = new Date()) {
+async function buildOrderWhere(
+  tabRaw: string | undefined,
+  qRaw: string | undefined,
+  userId: number,
+  now = new Date(),
+  followerId?: number,
+) {
   const tab = (ORDER_TABS as readonly string[]).includes(tabRaw ?? "") ? tabRaw! : "进行中";
   const where: Prisma.OrderWhereInput = {};
   if (tab === "进行中") where.status = { notIn: CLOSED };
@@ -31,6 +37,7 @@ async function buildOrderWhere(tabRaw: string | undefined, qRaw: string | undefi
   if (tab === "待客户确认") where.status = "待客户确认";
   if (tab === "已完成") where.status = { in: ["全部发货", "已完成"] };
   if (tab === "已取消") where.status = "已取消";
+  if (followerId) where.followerId = followerId;
 
   const q = qRaw?.trim();
   if (q) {
@@ -66,8 +73,15 @@ async function buildOrderWhere(tabRaw: string | undefined, qRaw: string | undefi
 }
 
 /** 订单列表真分页查询（数据库层 skip/take + count） */
-export async function queryOrdersPage(tabRaw: string | undefined, q: string | undefined, userId: number, pageRaw: number, size: number) {
-  const { tab, where, orderBy } = await buildOrderWhere(tabRaw, q, userId);
+export async function queryOrdersPage(
+  tabRaw: string | undefined,
+  q: string | undefined,
+  userId: number,
+  pageRaw: number,
+  size: number,
+  followerId?: number,
+) {
+  const { tab, where, orderBy } = await buildOrderWhere(tabRaw, q, userId, new Date(), followerId);
   const total = await db.order.count({ where });
   const pages = Math.max(1, Math.ceil(total / size));
   const page = Math.min(pages, Math.max(1, pageRaw || 1));
